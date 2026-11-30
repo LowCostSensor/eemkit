@@ -3,7 +3,10 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.6.0 (2026-11-30)
+
+Fluorescence data without absorbance spectra. Projects that correct the
+inner filter give the same results as in 0.5.0.
 
 * **Data without absorbance spectra.** A fluorometer used on its own (e.g. a
   Cary Eclipse without a UV-Vis spectrophotometer) gives no absorbance, and
