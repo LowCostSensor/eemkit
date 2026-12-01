@@ -3,7 +3,10 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.6.1 (2026-12-01)
+
+Samples in another solvent (methanol, ethanol). Projects without the new
+column give the same results as in 0.6.0.
 
 * **Samples in another solvent (methanol, ethanol).** Raman units are the
   area of the Raman peak of water, but until now it was always taken from
