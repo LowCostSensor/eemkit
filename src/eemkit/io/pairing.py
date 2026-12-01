@@ -12,6 +12,8 @@ column             required  content
 ``eem_blank_file`` no        blank EEM (e.g. Milli-Q) measured with the sample
 ``abs_file``       no        absorbance file of the same sample
 ``abs_blank_file`` no        absorbance blank
+``eem_raman_file`` no        pure-water EEM for the Raman area, when the blank
+                             is another solvent (e.g. methanol, ethanol)
 any other column   no        kept as sample metadata (river, site, date, ...)
 =================  ========  ==================================================
 
@@ -29,6 +31,8 @@ from eemkit.errors import PairingError
 
 REQUIRED_COLUMNS = ("sample_id", "eem_file", "include")
 FILE_COLUMNS = ("eem_file", "eem_blank_file", "abs_file", "abs_blank_file")
+#: file columns that are read only when the table has them
+OPTIONAL_FILE_COLUMNS = ("eem_raman_file",)
 _TRUE = {"yes", "y", "true", "1", "si", "sì"}
 _FALSE = {"no", "n", "false", "0", ""}
 
@@ -91,8 +95,9 @@ def read_pairing(
         problems.append(f"sample_id {sid!r} used by rows {', '.join(rows)}")
 
     if check_files:
+        cols = FILE_COLUMNS + tuple(c for c in OPTIONAL_FILE_COLUMNS if c in df.columns)
         for i, row in inc.iterrows():
-            for col in FILE_COLUMNS:
+            for col in cols:
                 if row[col] and not (root / row[col]).is_file():
                     problems.append(f"row {i + 2}: {col} not found: {row[col]}")
 

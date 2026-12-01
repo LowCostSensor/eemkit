@@ -29,6 +29,7 @@ from eemkit.gui.state import Project
 BANDS = {"rayleigh1": "Rayleigh 1st order", "raman1": "Raman 1st order",
          "rayleigh2": "Rayleigh 2nd order", "raman2": "Raman 2nd order"}
 STAGES = {"Raw sample": ("raw", "intensity"), "Raw blank": ("raw", "blank_intensity"),
+          "Raw water EEM for Raman units": ("raw", "raman_intensity"),
           "After inner filter, blank, Raman units": ("after_raman", "intensity"),
           "Corrected (scatter removed, cropped)": ("corrected", "intensity"),
           "Spectral correction factors": ("after_raman", "spectral_correction_ex")}
@@ -96,13 +97,19 @@ class CorrectionsTab(QWidget):
         f.addRow("Excitation", self.r_ex)
         f.addRow("Emission range", pair(self.r_lo, QLabel("–"), self.r_hi))
         f.addRow(self.r_base)
+        f.addRow(note("The area is that of the water Raman peak. The blank is used when it is "
+                      "water (Milli-Q). If the blank is another solvent (e.g. methanol, "
+                      "ethanol), measure pure water in the same session and put it in the "
+                      "pairing table column eem_raman_file: the blank is then only subtracted."))
 
         sc = s["scatter"]
         self.shift = spin(sc["raman_shift_cm1"], 2500, 4500, 10, 0, " cm⁻¹")
         self.widths = {}
         g_sc = QGroupBox("Scatter removal")
         f = QFormLayout(g_sc)
-        f.addRow("Water Raman shift", self.shift)
+        f.addRow("Raman shift of the solvent", self.shift)
+        self.shift.setToolTip("Water about 3400 cm⁻¹; ethanol about 2930, methanol about "
+                              "2840 (C-H stretch)")
         for band, label in BANDS.items():
             lo = spin(sc[band][0], 0, 100, 1, 1, " nm")
             hi = spin(sc[band][1], 0, 100, 1, 1, " nm")
@@ -333,7 +340,12 @@ class CorrectionsTab(QWidget):
                 ife_text = "Inner filter not corrected."
             ra = p.corrected["raman_area"].values
             miss = float(np.isnan(p.corrected["intensity"]).mean()) * 100
-            lines.append(f"{ife_text} Raman area of the blanks: "
+            source = "the blanks"
+            if "raman_reference" in p.corrected.coords:
+                ref = list(p.corrected["raman_reference"].values)
+                source = (f"the water EEMs ({ref.count('water EEM')} samples) and the blanks "
+                          f"({ref.count('blank')})" if "blank" in ref else "the water EEMs")
+            lines.append(f"{ife_text} Raman area of {source}: "
                          f"{np.nanmin(ra):.4g}-{np.nanmax(ra):.4g} (CV "
                          f"{np.nanstd(ra) / np.nanmean(ra) * 100:.1f} %). Corrected grid: ex "
                          f"{p.corrected.ex.min().item():g}-{p.corrected.ex.max().item():g}, em "

@@ -76,10 +76,18 @@ def check_declared(ds: xr.Dataset, declared: list[str]) -> None:
         raise SettingsError("project.already_done says the instrument subtracted the blank, "
                             "but blank files are paired in the pairing table; remove them or "
                             "remove 'blank' from already_done")
-    if "blank" in declared and "raman" not in declared:
+    if "blank" in declared and "raman" not in declared and not _all_have_water(ds):
         raise SettingsError("Raman units are computed from the water blank, which the "
                             "instrument already subtracted: if the instrument also normalised "
-                            "to Raman units, add 'raman' to project.already_done")
+                            "to Raman units, add 'raman' to project.already_done; otherwise pair "
+                            "a pure-water EEM with every sample (column eem_raman_file)")
+
+
+def _all_have_water(ds: xr.Dataset) -> bool:
+    """Every sample has its own water EEM for the Raman area (``eem_raman_file``)."""
+    if "raman_intensity" not in ds:
+        return False
+    return bool(np.isfinite(ds["raman_intensity"]).any(("ex", "em")).all())
 
 
 def mark_done(ds: xr.Dataset, key: str) -> xr.Dataset:

@@ -58,7 +58,7 @@ def apply_spectral_correction(
     *,
     ex_factors: str | Path | tuple[np.ndarray, np.ndarray],
     em_factors: str | Path | tuple[np.ndarray, np.ndarray],
-    variables: tuple[str, ...] = ("intensity", "blank_intensity"),
+    variables: tuple[str, ...] = ("intensity", "blank_intensity", "raman_intensity"),
     convention: str = "multiply",
 ) -> xr.Dataset:
     """Multiply (or divide) EEMs by excitation and emission correction factors.

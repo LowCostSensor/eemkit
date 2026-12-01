@@ -63,6 +63,15 @@ def test_check_without_inner_filter_correction(project, capsys):
     assert "inner filter: not corrected (no absorbance measured)" in capsys.readouterr().out
 
 
+def test_check_reports_water_eems_for_raman_units(project, capsys):
+    table = pd.read_csv(project.parent / "pairing.csv", dtype=str, keep_default_na=False)
+    table["eem_raman_file"] = ["fluo/MilliQ.csv"] * 3 + [""] * 5
+    table.to_csv(project.parent / "pairing.csv", index=False)
+    assert main(["check", str(project)]) == 0
+    assert "water EEM (eem_raman_file) for 3 sample(s), from the blank for 5" in \
+        capsys.readouterr().out
+
+
 def test_run_writes_the_results_next_to_the_project(project, capsys):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

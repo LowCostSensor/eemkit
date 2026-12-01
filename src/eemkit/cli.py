@@ -107,6 +107,12 @@ def check(args: argparse.Namespace) -> int:
                 notes.append(f"pairing table: {len(table)} rows, {n_in} included")
                 if n_in == 0:
                     problems.append("no row of the pairing table is included")
+                if "eem_raman_file" in table:
+                    inc = table[table["include"]]
+                    n_w = int((inc["eem_raman_file"] != "").sum())
+                    if n_w:
+                        notes.append(f"Raman units: area from a water EEM (eem_raman_file) for "
+                                     f"{n_w} sample(s), from the blank for {n_in - n_w}")
     try:
         skip = pipeline.inner_filter_skip_reason(settings)
     except EEMKitError as e:

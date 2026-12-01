@@ -10,8 +10,9 @@ import pandas as pd
 import pytest
 from conftest import cary60_text, eclipse_text
 
+from eemkit import corrections as C
 from eemkit import get_history, load_dataset, pipeline, read_pairing
-from eemkit.errors import Cancelled, SettingsError
+from eemkit.errors import Cancelled, PairingError, SettingsError
 from eemkit.io.discover import classify, scan_folder, suggest_pairing
 
 EX = np.arange(240.0, 451.0, 10.0)
@@ -223,6 +224,46 @@ def test_inner_filter_skipped_without_absorbance(data_root, tmp_path):
     back = pipeline.load_settings(out / "settings.toml")
     assert back["inner_filter"]["apply"] is False
     assert back["inner_filter"]["skip_reason"] == "no absorbance measured; samples diluted"
+
+
+def _solvent_blank() -> np.ndarray:
+    """A methanol-like blank: weaker C-H Raman band at 2840 cm-1, no water band."""
+    raman = 1e7 / (1e7 / EX - 2840)
+    return 0.6 * _gauss(EM[None, :], raman[:, None], 6.0) + 0.01
+
+
+def test_raman_units_from_a_water_eem(data_root, tmp_path):
+    """Samples in a solvent: the solvent blank is subtracted, the Raman area is water's."""
+    s = _settings(data_root, tmp_path)
+    _write(data_root / "solvent" / "MeOH.csv", eclipse_text("MeOH", EX, EM, _solvent_blank()))
+    _write(data_root / "solvent" / "water.csv", eclipse_text("water", EX, EM, 1.5 * _blank()))
+    table = pd.read_csv(tmp_path / "pairing.csv", dtype=str, keep_default_na=False)
+    assert "eem_raman_file" in table  # in the draft, empty
+    table["eem_blank_file"] = "solvent/MeOH.csv"
+    table["eem_raman_file"] = ["solvent/water.csv"] * 6 + ["", ""]
+    table.to_csv(tmp_path / "pairing.csv", index=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        raw = pipeline.load(s)
+        after = pipeline.correct_until_raman(raw, s)
+    load_params = {e["step"]: e["params"] for e in get_history(raw)}["load_dataset"]
+    assert load_params["n_with_raman_water_eem"] == 6
+    r = s["raman"]
+    water = C.raman_area(raw["raman_intensity"], ex=r["ex"], em_range=tuple(r["em_range"]))
+    blank = C.raman_area(raw["blank_intensity"], ex=r["ex"], em_range=tuple(r["em_range"]))
+    np.testing.assert_allclose(after["raman_area"][:6], water[:6])
+    np.testing.assert_allclose(after["raman_area"][6:], blank[6:])  # no water EEM: the blank
+    assert list(after["raman_reference"].values) == ["water EEM"] * 6 + ["blank"] * 2
+    ife = after["ife_factor"] if "ife_factor" in after else 1.0
+    expected = (raw["intensity"] * ife - raw["blank_intensity"]) / water
+    np.testing.assert_allclose(after["intensity"][:6], expected[:6], rtol=1e-10)
+    params = {e["step"]: e["params"] for e in get_history(after)}["normalize_raman"]
+    assert params["n_from_water_eem"] == 6 and params["n_from_blank"] == 2
+
+    table.loc[0, "eem_raman_file"] = "solvent/nope.csv"
+    table.to_csv(tmp_path / "pairing.csv", index=False)
+    with pytest.raises(PairingError, match="eem_raman_file not found"):
+        pipeline.load(s)
 
 
 def test_spectral_correction_from_settings(data_root, tmp_path):

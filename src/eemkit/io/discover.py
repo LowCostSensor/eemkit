@@ -186,7 +186,10 @@ def suggest_pairing(inventory: pd.DataFrame) -> pd.DataFrame:
       folder; left empty if there is no single match;
     * ``eem_blank_file``: the only blank EEM in the EEM's folder;
     * ``abs_blank_file``: the only blank absorbance file in the absorbance
-      file's folder.
+      file's folder;
+    * ``eem_raman_file``: left empty; fill it only when the blank is not
+      water (e.g. methanol or ethanol), with a pure-water EEM measured in the
+      same session for the Raman area.
 
     Every row has ``include = no``.
     """
@@ -229,8 +232,10 @@ def suggest_pairing(inventory: pd.DataFrame) -> pd.DataFrame:
 
         rows.append({"sample_id": sid, "include": "no", "eem_file": e["file"],
                      "eem_blank_file": eem_blank, "abs_file": abs_file,
-                     "abs_blank_file": abs_blank, "pairing_status": "suggested",
+                     "abs_blank_file": abs_blank, "eem_raman_file": "",
+                     "pairing_status": "suggested",
                      "pairing_notes": "; ".join(notes)})
     return pd.DataFrame(rows, columns=["sample_id", "include", "eem_file", "eem_blank_file",
-                                       "abs_file", "abs_blank_file", "pairing_status",
+                                       "abs_file", "abs_blank_file", "eem_raman_file",
+                                       "pairing_status",
                                        "pairing_notes"])

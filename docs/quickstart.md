@@ -17,6 +17,7 @@ sample. A CSV table, checked by a person, lists one sample per row:
 | `eem_blank_file` | no | blank EEM (e.g. Milli-Q) measured with the sample |
 | `abs_file` | no | absorbance spectrum of the same sample |
 | `abs_blank_file` | no | absorbance blank |
+| `eem_raman_file` | no | pure-water EEM for the Raman units, only when the blank is another solvent (e.g. methanol); see [Corrections](corrections.md#samples-in-another-solvent) |
 | any other column | no | kept as sample metadata (river, site, date, …) |
 
 A first draft can be made from a folder scan; every drafted row starts with
