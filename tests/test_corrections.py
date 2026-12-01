@@ -183,6 +183,58 @@ def test_normalize_raman():
         C.subtract_blank(C.normalize_raman(make_ds(), ex=350, em_range=(381, 426)))
 
 
+def _with_water(ds, water=2.0, which=None):
+    """Add a pure-water EEM for the Raman area (``eem_raman_file``), NaN outside ``which``."""
+    da = xr.full_like(ds["intensity"], water)
+    if which is not None:
+        da = da.where(xr.DataArray(which, dims="sample", coords={"sample": ds["sample"]}))
+    return ds.assign(raman_intensity=da)
+
+
+def test_normalize_raman_with_a_water_eem():
+    """Blank of another solvent: subtracted, while the Raman area comes from water."""
+    ds = C.subtract_blank(_with_water(make_ds(blank=0.5), water=2.0))
+    out = C.normalize_raman(ds, ex=350, em_range=(381, 426))
+    np.testing.assert_allclose(out["raman_area"], 90.0)  # water, not the blank (22.5)
+    np.testing.assert_allclose(out["intensity"], 4.5 / 90.0)
+    np.testing.assert_allclose(out["raman_intensity"], 2.0 / 90.0)
+    assert list(out["raman_reference"].values) == ["water EEM", "water EEM"]
+    params = get_history(out)[-1]["params"]
+    assert params["n_from_water_eem"] == 2 and params["n_from_blank"] == 0
+
+
+def test_normalize_raman_mixes_water_eems_and_water_blanks():
+    ds = C.subtract_blank(_with_water(make_ds(n=3, blank=1.0), water=2.0,
+                                      which=[True, False, True]))
+    out = C.normalize_raman(ds, ex=350, em_range=(381, 426))
+    np.testing.assert_allclose(out["raman_area"], [90.0, 45.0, 90.0])
+    assert list(out["raman_reference"].values) == ["water EEM", "blank", "water EEM"]
+    params = get_history(out)[-1]["params"]
+    assert params["n_from_water_eem"] == 2 and params["n_from_blank"] == 1
+
+
+def test_normalize_raman_without_water_eem_is_unchanged():
+    out = C.normalize_raman(C.subtract_blank(make_ds()), ex=350, em_range=(381, 426))
+    assert "raman_reference" not in out.coords and "raman_intensity" not in out
+    assert "n_from_water_eem" not in get_history(out)[-1]["params"]
+
+
+def test_normalize_raman_missing_policy_with_water_eems():
+    ds = _with_water(make_ds(n=2).drop_vars("blank_intensity"), which=[True, False])
+    with pytest.raises(CorrectionError, match="water EEM or blank"):
+        C.normalize_raman(ds, ex=350, em_range=(381, 426))
+    out = C.normalize_raman(ds, ex=350, em_range=(381, 426), missing="drop")
+    assert list(out["sample"].values) == ["s0"]
+    assert list(out["raman_reference"].values) == ["water EEM"]
+
+
+def test_spectral_correction_includes_the_water_eem():
+    ds = _with_water(make_ds())
+    out = C.apply_spectral_correction(ds, ex_factors=(np.array([200, 700]), np.array([2, 2])),
+                                      em_factors=(np.array([200, 700]), np.array([3, 3])))
+    np.testing.assert_allclose(out["raman_intensity"], 12.0)
+
+
 # --- scatter -------------------------------------------------------------------
 
 def test_raman_emission_line():

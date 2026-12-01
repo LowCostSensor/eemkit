@@ -3,6 +3,26 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+* **Samples in another solvent (methanol, ethanol).** Raman units are the
+  area of the Raman peak of water, but until now it was always taken from
+  the blank, which for extracts in methanol or ethanol is the solvent. A
+  new optional column of the pairing table, `eem_raman_file`, takes a
+  pure-water EEM measured in the same session: the Raman area comes from it,
+  and the blank is only subtracted. Rows with the column empty use the
+  blank as before, so aqueous and solvent samples can share a table. The
+  coordinate `raman_reference` and the processing history say which was
+  used for each sample; `eemkit check` reports it; the application offers
+  the water files in the column, shows the water EEM in the preview and
+  explains the choice in the `Raman units` box. The water EEM is spectrally
+  corrected with the samples. When the instrument software subtracted the
+  blank (`already_done = ["blank"]`), Raman units can now be computed if
+  every sample has a water EEM. The scatter setting is now labelled
+  `Raman shift of the solvent` in the application, and new pairing drafts
+  have the column, empty. Projects without it give the same results as in
+  0.6.0.
+
 ## 0.6.0 (2026-11-30)
 
 Fluorescence data without absorbance spectra. Projects that correct the

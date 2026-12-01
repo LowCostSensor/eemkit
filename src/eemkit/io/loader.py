@@ -68,13 +68,16 @@ def load_dataset(
 
         * ``intensity`` (sample, ex, em): raw sample EEMs on ``em_grid``
         * ``blank_intensity`` (sample, ex, em): the paired blank, NaN if none
+        * ``raman_intensity`` (sample, ex, em): only when the table has an
+          ``eem_raman_file`` column with a file in it: the pure-water EEM for
+          the Raman area, NaN where none
         * ``absorbance``, ``absorbance_sd`` (sample, wavelength): mean and SD
           of the instrument cycles, NaN if none
         * ``blank_absorbance`` (sample, wavelength)
 
         All pairing-table columns become ``sample`` coordinates. File and
-        instrument metadata are prefixed ``eem_``, ``eem_blank_``, ``abs_``
-        and ``abs_blank_``.
+        instrument metadata are prefixed ``eem_``, ``eem_blank_``,
+        ``eem_raman_``, ``abs_`` and ``abs_blank_``.
     """
     table = pairing if isinstance(pairing, pd.DataFrame) else read_pairing(pairing, data_root)
     root = Path(data_root if data_root is not None else table.attrs.get("data_root", "."))
@@ -109,11 +112,12 @@ def load_dataset(
 
     eems = load("eem_file", read_eem)
     eem_blanks = load("eem_blank_file", read_eem)
+    waters = load("eem_raman_file", read_eem) if "eem_raman_file" in rows else []
     abss = [mean_cycles(a) if a is not None else None for a in load("abs_file", read_abs)]
     abs_blanks = [mean_cycles(a) if a is not None else None
                   for a in load("abs_blank_file", read_abs)]
 
-    all_eems = [e for e in eems + eem_blanks if e is not None]
+    all_eems = [e for e in eems + eem_blanks + waters if e is not None]
     ex0 = all_eems[0]["ex"].values
     for e in all_eems:
         if e.sizes["ex"] != ex0.size or not np.allclose(e["ex"].values, ex0):
@@ -133,11 +137,17 @@ def load_dataset(
         blanks = stack(on_grid(eem_blanks, "em", em_grid), ids, prefix="eem_blank_")
         ds["blank_intensity"] = blanks["intensity"]
         ds = _merge_meta(ds, blanks, "eem_blank_")
+    if any(w is not None for w in waters):
+        water = stack(on_grid(waters, "em", em_grid), ids, prefix="eem_raman_")
+        ds["raman_intensity"] = water["intensity"]
+        ds = _merge_meta(ds, water, "eem_raman_")
 
     params = {"em_grid": describe_grid(em_grid), "em_grid_inferred": em_inferred,
               "tolerance_nm": tolerance, "n_samples": len(ids),
               "n_with_eem_blank": sum(b is not None for b in eem_blanks),
               "n_with_absorbance": sum(a is not None for a in abss)}
+    if any(w is not None for w in waters):
+        params["n_with_raman_water_eem"] = sum(w is not None for w in waters)
 
     all_abs = [a for a in abss + abs_blanks if a is not None]
     if all_abs:

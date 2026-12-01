@@ -11,6 +11,7 @@ import pytest
 
 from eemkit import EEMKitWarning, pipeline
 from eemkit.core.history import get_history
+from eemkit.corrections.instrument import check_declared
 from eemkit.errors import FileFormatError, SettingsError
 from eemkit.io import instruments as I
 from eemkit.io.discover import scan_folder
@@ -160,6 +161,18 @@ def test_aqualog_declared_steps_are_recorded_not_repeated(aqualog_project):
         warnings.simplefilter("ignore")
         cdom = pipeline.compute_absorbance(after, s)
     assert cdom.loc["B", "a254"] > cdom.loc["A", "a254"] > 0
+
+
+def test_declared_blank_allows_raman_units_from_water_eems(aqualog_project):
+    """The instrument subtracted the blank, but every sample has a water EEM for Raman units."""
+    s, data, tmp = aqualog_project
+    raw = pipeline.load(s)
+    water = raw.assign(raman_intensity=raw["intensity"])
+    check_declared(water, ["blank"])  # no error
+    half = water.assign(raman_intensity=water["raman_intensity"].where(
+        water["sample"] == "A"))
+    with pytest.raises(SettingsError, match="eem_raman_file"):
+        check_declared(half, ["blank"])
 
 
 def test_declared_blank_with_paired_blank_is_an_error(aqualog_project):

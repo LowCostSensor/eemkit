@@ -15,7 +15,7 @@ always passed explicitly.
 | 3 | `correct_inner_filter` | `F * 10**((A_ex + A_em) / 2)`, path lengths required | Kothawala et al. 2013; Lakowicz 2006 |
 | 3* | `skip_inner_filter` | no absorbance spectra: nothing computed, the reason recorded ([below](#without-absorbance-spectra)) | |
 | 4 | `subtract_blank` | `intensity - blank_intensity` | |
-| 5 | `normalize_raman` | divides by the blank's water Raman area | Lawaetz & Stedmon 2009 |
+| 5 | `normalize_raman` | divides by the water Raman area of the blank, or of a water EEM ([below](#samples-in-another-solvent)) | Lawaetz & Stedmon 2009 |
 | 5b | `correct_dilution` | diluted samples only: `intensity * dilution_factor` | staRdom `eem_dilution` |
 | 5c | `zap` | regions listed by hand set to NaN | drEEM `zapnoise`; staRdom `eem_setNA` |
 | 6 | `remove_scatter` | Rayleigh/Raman bands, 1st and 2nd order, to NaN; optional zeros below Rayleigh | Thygesen et al. 2004 (zeros) |
@@ -58,6 +58,35 @@ absorbance or diluted to it (Kothawala et al. 2013); the reason should say
 which. The pairing table still pairs each EEM with its water blank, needed
 for the blank subtraction and the Raman units; the absorbance columns stay
 empty.
+
+## Samples in another solvent
+
+Raman units are the area of the Raman peak of pure water, whatever the
+sample is in. Usually the blank is Milli-Q water and serves for both: it is
+subtracted from the sample and its Raman area is the unit. When the samples
+are in another solvent (methanol or ethanol extracts, for example), the
+blank is that solvent: it must still be subtracted, but its Raman band is
+not water's (methanol's C-H band at about 2840 cm⁻¹ falls at 389 nm at
+excitation 350 nm, inside the 381-426 nm window, and would give a wrong
+unit without any error).
+
+Measure pure water in the same session, with the same settings, and put it
+in the optional pairing-table column `eem_raman_file`:
+
+| sample_id | eem_file | eem_blank_file | eem_raman_file |
+|---|---|---|---|
+| E1 | `fluo/E1.csv` | `fluo/blank_MeOH.csv` | `fluo/MilliQ.csv` |
+
+The water EEM is read as `raman_intensity`, spectrally corrected with the
+sample and the blank, and used only for the Raman area; the blank is only
+subtracted. Rows with the column empty use the blank as before, so aqueous
+and solvent samples can share one table. The coordinate `raman_reference`
+(`water EEM` or `blank`) and the history (`n_from_water_eem`,
+`n_from_blank`) say which was used; `eemkit check` reports the counts.
+Tables without the column give the same results as before.
+
+Set the scatter Raman shift to the solvent's (`scatter.raman_shift_cm1`):
+about 3400 cm⁻¹ for water, 2930 for ethanol and 2840 for methanol.
 
 ## Spectral correction
 
