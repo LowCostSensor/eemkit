@@ -112,7 +112,7 @@ Changing the instrument drops the data read so far: scan and load again.
 
 * A file is taken as a **blank** if the sample or file name contains *blank*, *bianc*, *milli-q*, *MQ* or *ultrapure*.
 * **Absorbance**: the absorbance file with the same sample name (ignoring case, spaces, `_`, `-` and `.`), preferring one in the same folder. If there are none, or more than one, the cell stays empty.
-* **EEM blank** and **absorbance blank**: the only blank in the same folder. If there are two, none is chosen.
+* **EEM blank** and **absorbance blank**: the only blank in the same folder. If there are several named as one series (`blank`, `blank_u2`, `blank_u3`), each sample gets the blank with its own ending (`blank_u2` for `10ppm_u2`, `blank` for `10ppm`). Otherwise none is chosen.
 * Every choice, or the reason why none was made, is written in the `pairing_notes` column.
 
 !!! warning "For the Ombrone data"

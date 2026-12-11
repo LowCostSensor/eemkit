@@ -73,9 +73,11 @@ def parse_cary_csv(path: str | Path) -> CaryCSV:
     n = len(labels)
     titles = [t.strip() for t in lines[1].split(",")][: 2 * n]
 
+    # files saved again by a spreadsheet pad every line with commas, the empty
+    # line that ends the data included (',,'); a line of commas is empty
     rows = []
     i = 2
-    while i < len(lines) and lines[i].strip():
+    while i < len(lines) and lines[i].replace(",", "").strip():
         rows.append(lines[i])
         i += 1
     if not rows:
@@ -109,7 +111,7 @@ def parse_log(lines: list[str]) -> list[ScanLog]:
     in_params = False
     prev = ""
     for line in lines:
-        s = line.rstrip()
+        s = line.rstrip().rstrip(",").rstrip()  # spreadsheet padding (',,')
         if s.startswith("Collection Time:"):
             current = ScanLog(prev.strip().rstrip(","), parse_time(s.split(":", 1)[1].strip()))
             logs.append(current)

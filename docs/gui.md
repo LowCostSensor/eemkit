@@ -43,7 +43,8 @@ the list. The main action of each page is the coloured button.
    classifies every CSV from its header (Cary Eclipse 3-D EEM, Cary 60
    absorbance, or not recognised). *Draft pairing from scan* proposes one row
    per sample: absorbance file with the same sample name, and the only blank
-   in the folder. Every drafted row starts **excluded** and yellow, with
+   in the folder (or, for a series `blank`, `blank_u2`, the one with the
+   sample's ending). Every drafted row starts **excluded** and yellow, with
    the reason for each choice in `pairing_notes`; rows are used only after you
    check and include them. Cells are edited by double-click; file columns
    offer the files found by the scan.

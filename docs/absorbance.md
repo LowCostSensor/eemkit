@@ -31,7 +31,10 @@ signal above 350 nm is of the same order as such offsets (for the Ombrone
 data, A(400) has a median of 0.004 and the offsets are within ±0.006), so
 without this step the long-wavelength slope and E2:E3 are dominated by the
 offset. The range is a setting (`absorbance.baseline`); an empty list turns
-the correction off.
+the correction off. If the spectra stop before 680 nm and the range is the
+default, the metrics are computed without baseline correction and a warning
+says so: a range where the sample still absorbs would bias every metric.
+A range you set yourself and that was not measured is an error.
 
 ## Low signal is never a number
 

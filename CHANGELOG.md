@@ -3,6 +3,28 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+Files that the application could not use without changing settings by hand.
+Projects that already ran give the same results.
+
+* **Cary 60 single scans exported without cycles** are read: the column
+  label is the sample name (`10ppm`, `10ppm_u2`) instead of
+  `<sample>_<cycle>`. Until now they were refused, and the folder scan
+  listed them as not recognised. New function `io.cary60.split_labels`.
+* **Cary files saved again by a spreadsheet**, with every line padded with
+  commas (`,,`), are read as the original export.
+* **Blanks of one series are paired by name** in the drafted pairing table:
+  with `blank` and `blank_u2` in a folder, `10ppm_u2` gets `blank_u2` and
+  `10ppm` gets `blank`. Until now neither was chosen.
+* **Raman units when ex 350 nm was not measured**: with the default window,
+  the closest measured excitation (within 20 nm) is used with the window
+  moved to the same Raman shifts (ex 340: em 369.2–411.3 nm), with a
+  warning; until now the run stopped. New function `pipeline.raman_window`.
+* **CDOM metrics of spectra that end before 680 nm** are computed without
+  baseline correction, with a warning, when the baseline range is the
+  default; until now the run stopped.
+
 ## 0.6.2 (2026-12-11)
 
 Samples in other solvents, continued. Projects in water give the same
