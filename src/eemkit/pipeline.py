@@ -75,11 +75,17 @@ DEFAULTS: dict = {
     # absorbance spectra) needs skip_reason, written in the processing record.
     "inner_filter": {"apply": True, "skip_reason": "",
                      "absorbance_path_length_cm": None, "fluorescence_path_length_cm": None},
-    # Lawaetz & Stedmon (2009): Raman area of the blank at ex 350, em 381-426 nm
-    "raman": {"ex": 350.0, "em_range": [381.0, 426.0], "baseline": False},
+    # Lawaetz & Stedmon (2009): Raman area of water (the blank, or a water EEM or scan in the
+    # pairing table) at ex 350, em 381-426 nm. apply = false (no water measured, front-face)
+    # needs skip_reason, written in the processing record.
+    "raman": {"apply": True, "skip_reason": "", "ex": 350.0, "em_range": [381.0, 426.0],
+              "baseline": False},
     # Band widths (below, above) in nm. 10 nm is the eemR/staRdom default width;
-    # check them against the blanks. Water Raman shift ~3400 cm-1 (Lakowicz 2006).
-    "scatter": {"raman_shift_cm1": 3400.0, "rayleigh1": [10.0, 10.0], "raman1": [10.0, 10.0],
+    # check them against the blanks. Raman shift of the solvent: water ~3400 cm-1 (Lakowicz
+    # 2006), methanol ~2840, ethanol ~2930; extra_raman_shifts_cm1 removes further Raman bands
+    # with the same widths (e.g. [3300] for ethanol's O-H band, or water's in a mixture).
+    "scatter": {"raman_shift_cm1": 3400.0, "extra_raman_shifts_cm1": [],
+                "rayleigh1": [10.0, 10.0], "raman1": [10.0, 10.0],
                 "rayleigh2": [10.0, 10.0], "raman2": [10.0, 10.0],
                 "zero_below_rayleigh": None, "interpolate": False},
     "crop": {"ex_min": None, "ex_max": None, "em_min": None, "em_max": None},
@@ -210,7 +216,8 @@ def load(settings: dict, base: str | Path | None = None) -> xr.Dataset:
     proj = settings["project"]
     return load_dataset(table, data_root=root, eem_format=proj.get("instrument", "cary_eclipse"),
                         abs_format=proj.get("absorbance_format", "cary60"),
-                        reader_options=reader_options(settings))
+                        reader_options=reader_options(settings),
+                        raman_scan_ex=float(settings["raman"]["ex"]))
 
 
 def reader_options(settings: dict) -> dict:
@@ -247,17 +254,57 @@ def inner_filter_skip_reason(settings: dict) -> str | None:
     return reason
 
 
+def raman_skip_reason(settings: dict) -> str | None:
+    """``None`` if the EEMs are normalised to Raman units, else the reason they are not.
+
+    Raises :class:`~eemkit.errors.SettingsError` when ``raman.apply`` is false
+    without a ``skip_reason``: the normalisation is never left out silently.
+    """
+    s = settings.get("raman", {})
+    apply = s.get("apply", True)
+    if not isinstance(apply, bool):
+        raise SettingsError(f"raman.apply must be true or false, got {apply!r}")
+    if apply:
+        return None
+    reason = str(s.get("skip_reason") or "").strip()
+    if not reason:
+        raise SettingsError("raman.apply is false: say why in raman.skip_reason (e.g. 'samples "
+                            "in methanol, no water measured in the session'); it is written in "
+                            "the processing record")
+    return reason
+
+
+def extra_raman_shifts(settings: dict) -> list[float]:
+    """``scatter.extra_raman_shifts_cm1`` checked: a list of positive numbers."""
+    value = settings.get("scatter", {}).get("extra_raman_shifts_cm1") or []
+    if isinstance(value, (int, float)):
+        value = [value]
+    try:
+        shifts = [float(v) for v in value]
+    except (TypeError, ValueError):
+        raise SettingsError("scatter.extra_raman_shifts_cm1 must be a list of Raman shifts in "
+                            f"cm-1, e.g. [3300], got {value!r}") from None
+    if any(not 500 <= v <= 4500 for v in shifts):
+        raise SettingsError(f"scatter.extra_raman_shifts_cm1: {shifts} outside 500-4500 cm-1")
+    return shifts
+
+
 def correct_until_raman(ds: xr.Dataset, settings: dict,
                         base: str | Path | None = None) -> xr.Dataset:
     """Spectral correction (if factor files are set), absorbance blank, inner
     filter (or, with ``inner_filter.apply = false``, a history entry with the
-    reason it is not applied), EEM blank and Raman units; then dilution (when the pairing table
+    reason it is not applied), EEM blank and Raman units (or, with ``raman.apply = false``,
+    a history entry with the reason they are not computed); then dilution (when the pairing table
     has dilution columns) and the regions of ``zap.regions``. Factor files are
     relative to ``base``. Steps listed in ``project.already_done`` were done by
     the instrument software: they are recorded, not repeated, and must agree
     with what the files say (:func:`eemkit.corrections.instrument.check_declared`)."""
     done = list(settings["project"].get("already_done") or [])
-    check_declared(ds, done)
+    raman_skip = raman_skip_reason(settings)
+    if raman_skip is not None and "raman" in done:
+        raise SettingsError("raman.apply is false, but project.already_done says the instrument "
+                            "software normalised to Raman units: keep only one")
+    check_declared(ds, done, raman_skipped=raman_skip is not None)
     has_abs = "absorbance" in ds
     skip_reason = inner_filter_skip_reason(settings)
     correct_ife = "inner_filter" not in done and skip_reason is None
@@ -303,6 +350,8 @@ def correct_until_raman(ds: xr.Dataset, settings: dict,
         ds = C.subtract_blank(ds, missing=missing)
     if "raman" in done:
         ds = mark_done(ds, "raman")
+    elif raman_skip is not None:
+        ds = C.skip_raman(ds, reason=raman_skip)
     else:
         r = settings["raman"]
         ds = C.normalize_raman(ds, ex=float(r["ex"]), em_range=tuple(r["em_range"]),
@@ -320,7 +369,8 @@ def finish_corrections(ds: xr.Dataset, settings: dict) -> xr.Dataset:
     s = settings["scatter"]
     widths = {b: tuple(s[b]) for b in C.scatter.BANDS if s.get(b)}
     ds = C.remove_scatter(ds, widths=widths, raman_shift_cm1=float(s["raman_shift_cm1"]),
-                          zero_below_rayleigh=s.get("zero_below_rayleigh"))
+                          zero_below_rayleigh=s.get("zero_below_rayleigh"),
+                          extra_raman_shifts_cm1=extra_raman_shifts(settings))
     zapped = ds[ZAP_VAR] if ZAP_VAR in ds else None
     zap_fill = settings.get("zap", {}).get("interpolate") or False
     if zap_fill and zap_fill not in C.scatter.INTERP_METHODS:

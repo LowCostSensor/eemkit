@@ -10,7 +10,7 @@ import pandas as pd
 import xarray as xr
 
 from eemkit.core.dataset import SAMPLE_DIM, stack
-from eemkit.core.grid import DEFAULT_TOLERANCE, infer_common_grid, resample
+from eemkit.core.grid import DEFAULT_TOLERANCE, infer_common_grid, interp_on_grid, resample
 from eemkit.core.history import HISTORY_ATTR, describe_grid, get_history, make_entry
 from eemkit.errors import GridError
 from eemkit.io import instruments as _I
@@ -37,6 +37,7 @@ def load_dataset(
     eem_format: str = "cary_eclipse",
     abs_format: str = "cary60",
     reader_options: dict | None = None,
+    raman_scan_ex: float | None = None,
 ) -> xr.Dataset:
     """Read every included row of a pairing table into one dataset.
 
@@ -59,6 +60,9 @@ def load_dataset(
     reader_options
         Keyword arguments for the EEM reader (e.g. ``ex_start`` and
         ``ex_step`` for Shimadzu files, ``orientation`` for ``matrix_csv``).
+    raman_scan_ex
+        Excitation (nm) of the water emission scans of the ``raman_scan_file``
+        column (the Raman excitation, e.g. 350); needed only with that column.
 
     Returns
     -------
@@ -69,8 +73,11 @@ def load_dataset(
         * ``intensity`` (sample, ex, em): raw sample EEMs on ``em_grid``
         * ``blank_intensity`` (sample, ex, em): the paired blank, NaN if none
         * ``raman_intensity`` (sample, ex, em): only when the table has an
-          ``eem_raman_file`` column with a file in it: the pure-water EEM for
-          the Raman area, NaN where none
+          ``eem_raman_file`` or ``raman_scan_file`` column with a file in it:
+          the pure-water EEM for the Raman area, or the water emission scan
+          in the row ``ex = raman_scan_ex`` (other rows NaN); NaN where none.
+          The coordinate ``raman_kind`` says which (``EEM``, ``scan`` or
+          empty).
         * ``absorbance``, ``absorbance_sd`` (sample, wavelength): mean and SD
           of the instrument cycles, NaN if none
         * ``blank_absorbance`` (sample, wavelength)
@@ -113,6 +120,9 @@ def load_dataset(
     eems = load("eem_file", read_eem)
     eem_blanks = load("eem_blank_file", read_eem)
     waters = load("eem_raman_file", read_eem) if "eem_raman_file" in rows else []
+    scans = load("raman_scan_file", _I.read_emission_scan) if "raman_scan_file" in rows else []
+    if any(sc is not None for sc in scans) and raman_scan_ex is None:
+        raise ValueError("raman_scan_file: give raman_scan_ex, the excitation of the water scans")
     abss = [mean_cycles(a) if a is not None else None for a in load("abs_file", read_abs)]
     abs_blanks = [mean_cycles(a) if a is not None else None
                   for a in load("abs_blank_file", read_abs)]
@@ -137,17 +147,44 @@ def load_dataset(
         blanks = stack(on_grid(eem_blanks, "em", em_grid), ids, prefix="eem_blank_")
         ds["blank_intensity"] = blanks["intensity"]
         ds = _merge_meta(ds, blanks, "eem_blank_")
-    if any(w is not None for w in waters):
+    has_eem_water = any(w is not None for w in waters)
+    has_scan = any(sc is not None for sc in scans)
+    if has_eem_water:
         water = stack(on_grid(waters, "em", em_grid), ids, prefix="eem_raman_")
         ds["raman_intensity"] = water["intensity"]
         ds = _merge_meta(ds, water, "eem_raman_")
+    if has_scan:
+        exs = ds["ex"].values
+        if not np.any(np.isclose(exs, raman_scan_ex)):
+            raise GridError(f"raman_scan_file: the water scans are at ex {raman_scan_ex:g} nm, "
+                            f"which the EEMs do not measure ({exs.min():g}-{exs.max():g} nm)")
+        row = int(np.flatnonzero(np.isclose(exs, raman_scan_ex))[0])
+        if "raman_intensity" not in ds:
+            ds["raman_intensity"] = xr.full_like(ds["intensity"], np.nan)
+        values = ds["raman_intensity"].transpose(SAMPLE_DIM, "ex", "em").values.copy()
+        for i, sc in enumerate(scans):
+            if sc is not None:
+                values[i, :, :] = np.nan
+                values[i, row, :] = interp_on_grid(sc["em"].values, sc["intensity"].values,
+                                                   em_grid, tolerance)
+        ds["raman_intensity"] = ((SAMPLE_DIM, "ex", "em"), values,
+                                 {**ds["intensity"].attrs})
+    if has_eem_water or has_scan:
+        kinds = ["EEM" if w is not None else "" for w in (waters or [None] * len(ids))]
+        for i, sc in enumerate(scans):
+            if sc is not None:
+                kinds[i] = "scan"
+        ds = ds.assign_coords(raman_kind=(SAMPLE_DIM, np.array(kinds, dtype=object)))
 
     params = {"em_grid": describe_grid(em_grid), "em_grid_inferred": em_inferred,
               "tolerance_nm": tolerance, "n_samples": len(ids),
               "n_with_eem_blank": sum(b is not None for b in eem_blanks),
               "n_with_absorbance": sum(a is not None for a in abss)}
-    if any(w is not None for w in waters):
+    if has_eem_water:
         params["n_with_raman_water_eem"] = sum(w is not None for w in waters)
+    if has_scan:
+        params.update(n_with_raman_water_scan=sum(sc is not None for sc in scans),
+                      raman_scan_ex=float(raman_scan_ex))
 
     all_abs = [a for a in abss + abs_blanks if a is not None]
     if all_abs:

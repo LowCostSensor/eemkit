@@ -107,17 +107,36 @@ def check(args: argparse.Namespace) -> int:
                 notes.append(f"pairing table: {len(table)} rows, {n_in} included")
                 if n_in == 0:
                     problems.append("no row of the pairing table is included")
-                if "eem_raman_file" in table:
-                    inc = table[table["include"]]
-                    n_w = int((inc["eem_raman_file"] != "").sum())
-                    if n_w:
-                        notes.append(f"Raman units: area from a water EEM (eem_raman_file) for "
-                                     f"{n_w} sample(s), from the blank for {n_in - n_w}")
+                inc = table[table["include"]]
+                n_e = int((inc["eem_raman_file"] != "").sum()) if "eem_raman_file" in inc else 0
+                n_s = int((inc["raman_scan_file"] != "").sum()) if "raman_scan_file" in inc \
+                    else 0
+                if n_e or n_s:
+                    parts = ([f"a water EEM (eem_raman_file) for {n_e} sample(s)"] if n_e
+                             else []) + ([f"a water scan (raman_scan_file) for {n_s}"] if n_s
+                                         else [])
+                    notes.append(f"Raman units: area from {', '.join(parts)}, from the blank "
+                                 f"for {n_in - n_e - n_s}")
     try:
         skip = pipeline.inner_filter_skip_reason(settings)
     except EEMKitError as e:
         problems.append(str(e))
         skip = ""
+    try:
+        raman_skip = pipeline.raman_skip_reason(settings)
+    except EEMKitError as e:
+        problems.append(str(e))
+    else:
+        if raman_skip:
+            notes.append(f"Raman units: not computed ({raman_skip}); intensities stay in the "
+                         "instrument's units")
+    try:
+        shifts = pipeline.extra_raman_shifts(settings)
+    except EEMKitError as e:
+        problems.append(str(e))
+    else:
+        if shifts:
+            notes.append(f"scatter: Raman bands also removed at {shifts} cm-1")
     keys = ["absorbance_path_length_cm", "fluorescence_path_length_cm"]
     if skip is not None:
         if skip:

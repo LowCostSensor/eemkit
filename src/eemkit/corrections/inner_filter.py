@@ -70,7 +70,7 @@ def correct_inner_filter(
     require_not_done(ds, SKIP_STEP)
     # The water Raman signal inside the sample is attenuated like the DOM
     # fluorescence, so IFE must be corrected before the blank is subtracted.
-    for later in ("subtract_blank", "normalize_raman", "remove_scatter"):
+    for later in ("subtract_blank", "normalize_raman", "skip_raman", "remove_scatter"):
         require_not_after(ds, step, later, allow_instrument=later == "subtract_blank")
     if not has_step(ds, "subtract_absorbance_blank"):
         raise CorrectionError(f"{step}: subtract the absorbance blank first")
@@ -129,7 +129,7 @@ def skip_inner_filter(ds: xr.Dataset, *, reason: str) -> xr.Dataset:
     require_vars(ds, "intensity", step=step)
     require_not_done(ds, step)
     require_not_done(ds, "correct_inner_filter")
-    for later in ("subtract_blank", "normalize_raman", "remove_scatter"):
+    for later in ("subtract_blank", "normalize_raman", "skip_raman", "remove_scatter"):
         require_not_after(ds, step, later, allow_instrument=later == "subtract_blank")
     reason = str(reason or "").strip()
     if not reason:

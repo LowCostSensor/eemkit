@@ -3,6 +3,37 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
+## 0.6.2 (2026-12-11)
+
+Samples in other solvents, continued. Projects in water give the same
+results as in 0.6.1.
+
+* **A blank that is not water is reported.** Where the Raman area comes from
+  the blank, eemkit now finds the peak of the blank in the integration
+  window: if its Raman shift is more than 250 cm⁻¹ from water's 3400 cm⁻¹
+  (a methanol or ethanol blank), a warning names the samples and the history
+  lists them (`blank_peak_not_water`). Until now such a blank gave wrong
+  Raman units without a word. New function `corrections.raman_peak_shift`.
+* **Raman area from a single water emission scan.** New optional column of
+  the pairing table, `raman_scan_file`: a scan of water at the Raman
+  excitation as two columns (nm, intensity), e.g. a Cary Eclipse scan
+  exported as CSV, instead of a whole water EEM. The reference of each
+  sample is `water EEM`, `water scan` or `blank` in `raman_reference`.
+* **Without Raman units, with a reason.** With `raman.apply = false` and a
+  `skip_reason`, or in the application by unticking `Normalise to Raman
+  units`, the normalisation is left out (no water measured, front-face
+  data) and the reason is recorded in the processing history, the
+  processing record and the report (new function `corrections.skip_raman`).
+  The intensities stay in the instrument's units.
+* **More than one Raman band in the scatter removal.** New setting
+  `scatter.extra_raman_shifts_cm1` (`Other Raman shifts` in the
+  application): further Raman shifts whose bands are removed with the same
+  widths, e.g. ethanol's O-H band near 3300 cm⁻¹ or water's in a
+  water-solvent mixture.
+* `eemkit check` reports the water scans, the Raman units left out and the
+  extra Raman shifts. New pairing drafts have the `raman_scan_file` column,
+  empty.
+
 ## 0.6.1 (2026-12-01)
 
 Samples in another solvent (methanol, ethanol). Projects without the new

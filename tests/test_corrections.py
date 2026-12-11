@@ -237,6 +237,81 @@ def test_spectral_correction_includes_the_water_eem():
 
 # --- scatter -------------------------------------------------------------------
 
+def _peaked_blank(shift, n=2, height=1.0):
+    """Blank EEMs with a Gaussian Raman band of the given shift (cm-1) on every row."""
+    ds = make_ds(n=n)
+    centre = 1e7 / (1e7 / EX - shift)
+    band = 0.01 + height * np.exp(-0.5 * ((EM[None, :] - centre[:, None]) / 5.0) ** 2)
+    return ds.assign(blank_intensity=(("sample", "ex", "em"),
+                                      np.broadcast_to(band, (n, EX.size, EM.size)).copy()))
+
+
+def test_raman_peak_shift_finds_the_band():
+    for shift in (2840.0, 3400.0):
+        got = C.raman_peak_shift(_peaked_blank(shift)["blank_intensity"], ex=350,
+                                 em_range=(381, 426))
+        np.testing.assert_allclose(got, shift, atol=40)
+    flat = C.raman_peak_shift(make_ds()["blank_intensity"], ex=350, em_range=(381, 426))
+    assert np.isnan(flat).all()  # no peak: nothing to say
+
+
+def test_normalize_raman_warns_when_the_blank_is_not_water():
+    ds = C.subtract_blank(_peaked_blank(2840.0))  # a methanol-like blank
+    with pytest.warns(EEMKitWarning, match="not at water's 3400"):
+        out = C.normalize_raman(ds, ex=350, em_range=(381, 426))
+    assert get_history(out)[-1]["params"]["blank_peak_not_water"] == ["s0", "s1"]
+    water = C.normalize_raman(C.subtract_blank(_peaked_blank(3400.0)), ex=350,
+                              em_range=(381, 426))  # no warning (warnings are errors here)
+    assert "blank_peak_not_water" not in get_history(water)[-1]["params"]
+    # with a water EEM the blank is only subtracted: its peak does not matter
+    ds = C.subtract_blank(_with_water(_peaked_blank(2840.0)))
+    C.normalize_raman(ds, ex=350, em_range=(381, 426))
+
+
+def test_water_scan_is_labelled():
+    ds = _with_water(make_ds(n=2), which=[True, False])
+    ds = ds.assign_coords(raman_kind=("sample", np.array(["scan", ""], dtype=object)))
+    out = C.normalize_raman(C.subtract_blank(ds), ex=350, em_range=(381, 426))
+    assert list(out["raman_reference"].values) == ["water scan", "blank"]
+    params = get_history(out)[-1]["params"]
+    assert params["n_from_water_scan"] == 1 and params["n_from_blank"] == 1
+
+
+def test_skip_raman_records_the_reason():
+    ds = C.subtract_blank(make_ds())
+    with pytest.raises(CorrectionError, match="give the reason"):
+        C.skip_raman(ds, reason=" ")
+    out = C.skip_raman(ds, reason="samples in methanol, no water measured")
+    np.testing.assert_array_equal(out["intensity"], ds["intensity"])
+    assert "not Raman-normalised" in out["intensity"].attrs["units"]
+    assert not out["raman_normalized"].any()
+    entry = get_history(out)[-1]
+    assert entry["step"] == "skip_raman" and "methanol" in entry["params"]["reason"]
+    with pytest.raises(CorrectionError, match="already been applied"):
+        C.normalize_raman(out, ex=350, em_range=(381, 426))
+    with pytest.raises(CorrectionError, match="before skip_raman"):
+        C.subtract_blank(C.skip_raman(make_ds(), reason="r"))
+    with pytest.raises(CorrectionError, match="already been applied"):
+        C.skip_raman(C.normalize_raman(ds, ex=350, em_range=(381, 426)), reason="r")
+
+
+def test_scatter_mask_extra_raman_shifts():
+    widths = {"raman1": (5, 5)}
+    one = C.scatter_mask(EX, EM, widths, 2930.0)
+    two = C.scatter_mask(EX, EM, widths, 2930.0, [3300.0])
+    oh = float(C.raman_emission(350, 3300))
+    near = EM[np.argmin(np.abs(EM - oh))]
+    assert not bool(one.sel(ex=350, em=near)) and bool(two.sel(ex=350, em=near))
+    assert (two | ~one).all()  # the main band is still removed
+    with pytest.raises(ValueError, match="positive"):
+        C.scatter_mask(EX, EM, widths, 2930.0, [-1.0])
+    out = C.remove_scatter(make_ds(), widths=widths, raman_shift_cm1=2930.0,
+                           extra_raman_shifts_cm1=[3300.0])
+    assert get_history(out)[-1]["params"]["extra_raman_shifts_cm1"] == [3300.0]
+    plain = C.remove_scatter(make_ds(), widths=widths, raman_shift_cm1=3400.0)
+    assert "extra_raman_shifts_cm1" not in get_history(plain)[-1]["params"]
+
+
 def test_raman_emission_line():
     assert C.raman_emission(350, 3400) == pytest.approx(1e7 / (1e7 / 350 - 3400))
     assert 396 < C.raman_emission(350, 3400) < 398
