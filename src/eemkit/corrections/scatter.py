@@ -11,8 +11,12 @@ band            centre (nm)
 ``raman2``      em = 2 * raman1 centre
 ==============  ===========================================
 
-``shift`` is the O-H stretching Raman shift of water in cm^-1. Each band is
-removed between ``centre - below`` and ``centre + above``. Optionally the
+``shift`` is the Raman shift of the solvent in cm^-1: the O-H stretch of
+water (about 3400), or e.g. the C-H stretch of methanol (about 2840) or
+ethanol (about 2930). Solvents with more than one band (ethanol also has an
+O-H band near 3300 cm^-1) or water-solvent mixtures can list further shifts:
+their first- and second-order Raman bands are removed with the same widths.
+Each band is removed between ``centre - below`` and ``centre + above``. Optionally the
 region below first-order Rayleigh (em < ex - offset), where no fluorescence
 can occur, is set to zero; Thygesen et al. (2004, Chemometr. Intell. Lab.
 Syst. 71:97-106) showed that such zeros stabilise PARAFAC.
@@ -20,7 +24,7 @@ Syst. 71:97-106) showed that such zeros stabilise PARAFAC.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import xarray as xr
@@ -33,7 +37,7 @@ BANDS = ("rayleigh1", "raman1", "rayleigh2", "raman2")
 
 
 def raman_emission(ex: np.ndarray, shift_cm1: float) -> np.ndarray:
-    """Emission wavelength (nm) of the water Raman line excited at ``ex`` (nm)."""
+    """Emission wavelength (nm) of the Raman line of shift ``shift_cm1`` excited at ``ex`` (nm)."""
     ex = np.asarray(ex, dtype=float)
     return 1e7 / (1e7 / ex - shift_cm1)
 
@@ -43,29 +47,35 @@ def scatter_mask(
     em: np.ndarray,
     widths: Mapping[str, tuple[float, float]],
     raman_shift_cm1: float | None = None,
+    extra_raman_shifts_cm1: Sequence[float] = (),
 ) -> xr.DataArray:
     """Boolean (ex, em) mask, True inside any of the bands listed in ``widths``.
 
     ``widths`` maps band names to ``(below, above)`` in nm. A Raman band
-    requires ``raman_shift_cm1``.
+    requires ``raman_shift_cm1``; the Raman bands are also removed around each
+    of ``extra_raman_shifts_cm1``.
     """
     unknown = set(widths) - set(BANDS)
     if unknown:
         raise ValueError(f"unknown scatter band(s) {sorted(unknown)}; use {BANDS}")
     if any(b.startswith("raman") for b in widths) and raman_shift_cm1 is None:
         raise ValueError("raman_shift_cm1 is required to remove Raman scatter")
+    shifts = [float(x) for x in extra_raman_shifts_cm1]
+    if any(not 0 < x < 1e7 / 1000 for x in shifts):
+        raise ValueError(f"extra Raman shifts must be positive (cm-1), got {shifts}")
     ex = np.asarray(ex, dtype=float)
     em = np.asarray(em, dtype=float)
-    centres = {"rayleigh1": ex, "rayleigh2": 2 * ex}
+    centres = {"rayleigh1": [ex], "rayleigh2": [2 * ex]}
     if raman_shift_cm1 is not None:
-        r = raman_emission(ex, raman_shift_cm1)
-        centres.update(raman1=r, raman2=2 * r)
+        r = [raman_emission(ex, x) for x in [raman_shift_cm1, *shifts]]
+        centres.update(raman1=r, raman2=[2 * c for c in r])
     mask = np.zeros((ex.size, em.size), dtype=bool)
     for band, (below, above) in widths.items():
         if below < 0 or above < 0:
             raise ValueError(f"{band}: widths must be non-negative")
-        c = centres[band][:, None]
-        mask |= (em[None, :] >= c - below) & (em[None, :] <= c + above)
+        for c in centres[band]:
+            c = c[:, None]
+            mask |= (em[None, :] >= c - below) & (em[None, :] <= c + above)
     return xr.DataArray(mask, dims=("ex", "em"), coords={"ex": ex, "em": em})
 
 
@@ -76,6 +86,7 @@ def remove_scatter(
     raman_shift_cm1: float | None = None,
     zero_below_rayleigh: float | None = None,
     variables: tuple[str, ...] = ("intensity",),
+    extra_raman_shifts_cm1: Sequence[float] = (),
 ) -> xr.Dataset:
     """Set scatter bands to NaN (and optionally the region below Rayleigh to 0).
 
@@ -84,7 +95,10 @@ def remove_scatter(
     widths
         ``{band: (below_nm, above_nm)}`` for the bands to remove; see module doc.
     raman_shift_cm1
-        Raman shift of water, needed for Raman bands.
+        Raman shift of the solvent (water about 3400 cm-1), needed for Raman bands.
+    extra_raman_shifts_cm1
+        Further Raman shifts whose bands are removed too (e.g. ethanol's O-H
+        band, or water's in a water-solvent mixture).
     zero_below_rayleigh
         If given, intensities at ``em < ex - zero_below_rayleigh`` are set to 0
         instead of NaN (applied after the bands, so it never overrides a band
@@ -99,7 +113,8 @@ def remove_scatter(
     step = "remove_scatter"
     require_vars(ds, *variables, step=step)
     require_not_done(ds, step)
-    mask = scatter_mask(ds["ex"].values, ds["em"].values, widths, raman_shift_cm1)
+    extra = [float(x) for x in extra_raman_shifts_cm1]
+    mask = scatter_mask(ds["ex"].values, ds["em"].values, widths, raman_shift_cm1, extra)
     out = ds.copy()
     zero = None
     if zero_below_rayleigh is not None:
@@ -110,8 +125,9 @@ def remove_scatter(
             v = xr.where(zero, 0.0, v)
         out[name] = v.transpose(*ds[name].dims).assign_attrs(ds[name].attrs)
     out["scatter_mask"] = mask.assign_attrs(long_name="removed scatter region")
+    more = {"extra_raman_shifts_cm1": extra} if extra else {}
     return with_history(out, step, widths={k: list(v) for k, v in widths.items()},
-                        raman_shift_cm1=raman_shift_cm1,
+                        raman_shift_cm1=raman_shift_cm1, **more,
                         zero_below_rayleigh=zero_below_rayleigh, variables=list(variables))
 
 

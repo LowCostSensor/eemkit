@@ -29,7 +29,7 @@ from eemkit.gui.state import Project
 BANDS = {"rayleigh1": "Rayleigh 1st order", "raman1": "Raman 1st order",
          "rayleigh2": "Rayleigh 2nd order", "raman2": "Raman 2nd order"}
 STAGES = {"Raw sample": ("raw", "intensity"), "Raw blank": ("raw", "blank_intensity"),
-          "Raw water EEM for Raman units": ("raw", "raman_intensity"),
+          "Raw water for Raman units (EEM or scan)": ("raw", "raman_intensity"),
           "After inner filter, blank, Raman units": ("after_raman", "intensity"),
           "Corrected (scatter removed, cropped)": ("corrected", "intensity"),
           "Spectral correction factors": ("after_raman", "spectral_correction_ex")}
@@ -92,15 +92,27 @@ class CorrectionsTab(QWidget):
         self.r_lo = spin(r["em_range"][0], 200, 800, 1, 0, " nm")
         self.r_hi = spin(r["em_range"][1], 200, 800, 1, 0, " nm")
         self.r_base = QCheckBox("Subtract a linear baseline under the peak")
+        self.r_apply = QCheckBox("Normalise to Raman units")
+        self.r_apply.setChecked(True)
+        self.r_reason = QLineEdit()
+        self.r_reason.setPlaceholderText("required, e.g. samples in methanol, no water measured")
+        self.r_apply.toggled.connect(self._raman_toggled)
         g_ram = QGroupBox("Raman units (Lawaetz && Stedmon 2009)")  # && shows one &
         f = QFormLayout(g_ram)
+        f.addRow(self.r_apply)
         f.addRow("Excitation", self.r_ex)
         f.addRow("Emission range", pair(self.r_lo, QLabel("–"), self.r_hi))
         f.addRow(self.r_base)
+        f.addRow("Why not normalised", self.r_reason)
         f.addRow(note("The area is that of the water Raman peak. The blank is used when it is "
                       "water (Milli-Q). If the blank is another solvent (e.g. methanol, "
                       "ethanol), measure pure water in the same session and put it in the "
-                      "pairing table column eem_raman_file: the blank is then only subtracted."))
+                      "pairing table, as an EEM (column eem_raman_file) or a single emission "
+                      "scan at this excitation (column raman_scan_file): the blank is then only "
+                      "subtracted. Without any water measurement, or for front-face data, "
+                      "untick the box and give the reason: intensities then stay in the "
+                      "instrument's units."))
+        self._raman_toggled(True)
 
         sc = s["scatter"]
         self.shift = spin(sc["raman_shift_cm1"], 2500, 4500, 10, 0, " cm⁻¹")
@@ -110,6 +122,13 @@ class CorrectionsTab(QWidget):
         f.addRow("Raman shift of the solvent", self.shift)
         self.shift.setToolTip("Water about 3400 cm⁻¹; ethanol about 2930, methanol about "
                               "2840 (C-H stretch)")
+        self.extra_shifts = QLineEdit()
+        self.extra_shifts.setPlaceholderText("none, e.g. 3300")
+        self.extra_shifts.setToolTip("Further Raman shifts whose bands are removed with the "
+                                     "same widths, separated by commas: e.g. ethanol's O-H "
+                                     "band (about 3300 cm⁻¹), or water's in a water-solvent "
+                                     "mixture")
+        f.addRow("Other Raman shifts (cm⁻¹)", self.extra_shifts)
         for band, label in BANDS.items():
             lo = spin(sc[band][0], 0, 100, 1, 1, " nm")
             hi = spin(sc[band][1], 0, 100, 1, 1, " nm")
@@ -196,8 +215,13 @@ class CorrectionsTab(QWidget):
         self.r_lo.setValue(float(r["em_range"][0]))
         self.r_hi.setValue(float(r["em_range"][1]))
         self.r_base.setChecked(bool(r["baseline"]))
+        self.r_reason.setText(str(r.get("skip_reason") or ""))
+        self.r_apply.setChecked(r.get("apply", True) is not False)
+        self._raman_toggled(self.r_apply.isChecked())
         sc = s["scatter"]
         self.shift.setValue(float(sc["raman_shift_cm1"]))
+        extra = sc.get("extra_raman_shifts_cm1") or []
+        self.extra_shifts.setText(", ".join(f"{float(x):g}" for x in extra))
         for band, (lo, hi) in self.widths.items():
             lo.setValue(float(sc[band][0]))
             hi.setValue(float(sc[band][1]))
@@ -216,9 +240,36 @@ class CorrectionsTab(QWidget):
             w.required = required
             w._validate()
 
+    def _raman_toggled(self, apply: bool) -> None:
+        """The Raman settings apply only with the normalisation; the reason only without it."""
+        for w in (self.r_ex, self.r_lo, self.r_hi, self.r_base):
+            w.setEnabled(apply)
+        self.r_reason.setEnabled(not apply)
+
+    def _extra_shifts(self) -> list[float] | None:
+        """The other Raman shifts typed by the user, or None if they are not numbers."""
+        text = self.extra_shifts.text().replace(";", ",").replace(" ", ",")
+        try:
+            return [float(t) for t in text.split(",") if t.strip()]
+        except ValueError:
+            return None
+
     def store_settings(self) -> bool:
         apply = self.ife_apply.isChecked()
         reason = self.ife_reason.text().strip()
+        r_apply = self.r_apply.isChecked()
+        r_reason = self.r_reason.text().strip()
+        if not r_apply and not r_reason:
+            QMessageBox.information(self, "eemkit", "Say why the EEMs are not normalised to "
+                                    "Raman units; the reason is written in the processing "
+                                    "record.")
+            return False
+        extra = self._extra_shifts()
+        if extra is None or any(not 500 <= x <= 4500 for x in extra):
+            QMessageBox.information(self, "eemkit", "Other Raman shifts: give numbers between "
+                                    "500 and 4500 cm⁻¹, separated by commas (e.g. 3300), or "
+                                    "leave the field empty.")
+            return False
         if apply and not (self.l_abs.is_valid() and self.l_fl.is_valid()):
             QMessageBox.information(self, "eemkit", "Enter both cuvette path lengths (cm). "
                                     "They depend on your measurement and have no default.")
@@ -245,9 +296,10 @@ class CorrectionsTab(QWidget):
             "inner_filter": {"apply": apply, "skip_reason": "" if apply else reason,
                              "absorbance_path_length_cm": self.l_abs.value(),
                              "fluorescence_path_length_cm": self.l_fl.value()},
-            "raman": {"ex": self.r_ex.value(), "em_range": [self.r_lo.value(), self.r_hi.value()],
+            "raman": {"apply": r_apply, "skip_reason": "" if r_apply else r_reason,
+                      "ex": self.r_ex.value(), "em_range": [self.r_lo.value(), self.r_hi.value()],
                       "baseline": self.r_base.isChecked()},
-            "scatter": {"raman_shift_cm1": self.shift.value(),
+            "scatter": {"raman_shift_cm1": self.shift.value(), "extra_raman_shifts_cm1": extra,
                         **{b: [lo.value(), hi.value()] for b, (lo, hi) in self.widths.items()},
                         "zero_below_rayleigh": self.zero_below.value(),
                         "interpolate": False if self.interp.currentIndex() == 0
@@ -338,16 +390,22 @@ class CorrectionsTab(QWidget):
                             f"{float(ife.median()):.3f}, max {float(ife.max()):.3f}.")
             else:
                 ife_text = "Inner filter not corrected."
-            ra = p.corrected["raman_area"].values
             miss = float(np.isnan(p.corrected["intensity"]).mean()) * 100
-            source = "the blanks"
-            if "raman_reference" in p.corrected.coords:
-                ref = list(p.corrected["raman_reference"].values)
-                source = (f"the water EEMs ({ref.count('water EEM')} samples) and the blanks "
-                          f"({ref.count('blank')})" if "blank" in ref else "the water EEMs")
-            lines.append(f"{ife_text} Raman area of {source}: "
-                         f"{np.nanmin(ra):.4g}-{np.nanmax(ra):.4g} (CV "
-                         f"{np.nanstd(ra) / np.nanmean(ra) * 100:.1f} %). Corrected grid: ex "
+            if "raman_area" in p.corrected.coords:
+                ra = p.corrected["raman_area"].values
+                source = "the blanks"
+                if "raman_reference" in p.corrected.coords:
+                    ref = list(p.corrected["raman_reference"].values)
+                    water = [f"water {k}s ({ref.count('water ' + k)})" for k in ("EEM", "scan")
+                             if ref.count("water " + k)]
+                    blank = [f"blanks ({ref.count('blank')})"] if "blank" in ref else []
+                    source = "the " + " and ".join(water + blank)
+                raman_text = (f"Raman area of {source}: {np.nanmin(ra):.4g}-"
+                              f"{np.nanmax(ra):.4g} (CV "
+                              f"{np.nanstd(ra) / np.nanmean(ra) * 100:.1f} %).")
+            else:
+                raman_text = "Not normalised to Raman units (instrument units)."
+            lines.append(f"{ife_text} {raman_text} Corrected grid: ex "
                          f"{p.corrected.ex.min().item():g}-{p.corrected.ex.max().item():g}, em "
                          f"{p.corrected.em.min().item():g}-{p.corrected.em.max().item():g} nm; "
                          f"{miss:.1f} % missing cells.")

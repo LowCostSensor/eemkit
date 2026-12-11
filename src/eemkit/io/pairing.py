@@ -3,19 +3,21 @@
 Pairing is never guessed by eemkit. A CSV table, written or checked by a
 person, lists one sample per row:
 
-=================  ========  ==================================================
-column             required  content
-=================  ========  ==================================================
-``sample_id``      yes       unique identifier used throughout the analysis
-``eem_file``       yes       fluorescence file, relative to ``data_root``
-``include``        yes       yes/no (also true/false, 1/0, si/sì)
-``eem_blank_file`` no        blank EEM (e.g. Milli-Q) measured with the sample
-``abs_file``       no        absorbance file of the same sample
-``abs_blank_file`` no        absorbance blank
-``eem_raman_file`` no        pure-water EEM for the Raman area, when the blank
-                             is another solvent (e.g. methanol, ethanol)
-any other column   no        kept as sample metadata (river, site, date, ...)
-=================  ========  ==================================================
+=====================  ========  ==================================================
+column                 required  content
+=====================  ========  ==================================================
+``sample_id``          yes       unique identifier used throughout the analysis
+``eem_file``           yes       fluorescence file, relative to ``data_root``
+``include``            yes       yes/no (also true/false, 1/0, si/sì)
+``eem_blank_file``     no        blank EEM (e.g. Milli-Q) measured with the sample
+``abs_file``           no        absorbance file of the same sample
+``abs_blank_file``     no        absorbance blank
+``eem_raman_file``     no        pure-water EEM for the Raman area, when the blank
+                                 is another solvent (e.g. methanol, ethanol)
+``raman_scan_file``    no        pure-water emission scan at the Raman excitation
+                                 (two columns: nm, intensity), instead of an EEM
+any other column       no        kept as sample metadata (river, site, date, ...)
+=====================  ========  ==================================================
 
 Comma or semicolon separators are accepted, so the table can be edited in a
 spreadsheet with an Italian or other comma-decimal locale.
@@ -32,7 +34,7 @@ from eemkit.errors import PairingError
 REQUIRED_COLUMNS = ("sample_id", "eem_file", "include")
 FILE_COLUMNS = ("eem_file", "eem_blank_file", "abs_file", "abs_blank_file")
 #: file columns that are read only when the table has them
-OPTIONAL_FILE_COLUMNS = ("eem_raman_file",)
+OPTIONAL_FILE_COLUMNS = ("eem_raman_file", "raman_scan_file")
 _TRUE = {"yes", "y", "true", "1", "si", "sì"}
 _FALSE = {"no", "n", "false", "0", ""}
 
@@ -89,6 +91,11 @@ def read_pairing(
         problems.append(f"row {i + 2}: empty sample_id")
     for i in inc.index[inc["eem_file"] == ""]:
         problems.append(f"row {i + 2}: included but eem_file is empty")
+    if "eem_raman_file" in inc and "raman_scan_file" in inc:
+        both = inc.index[(inc["eem_raman_file"] != "") & (inc["raman_scan_file"] != "")]
+        for i in both:
+            problems.append(f"row {i + 2}: both eem_raman_file and raman_scan_file are set; "
+                            "keep one water measurement")
     dup = inc["sample_id"][inc["sample_id"].duplicated(keep=False) & (inc["sample_id"] != "")]
     for sid in sorted(set(dup)):
         rows = [str(i + 2) for i in dup.index[dup == sid]]

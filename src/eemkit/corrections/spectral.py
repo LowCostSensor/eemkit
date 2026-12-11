@@ -78,7 +78,8 @@ def apply_spectral_correction(
     if spectral_correction_status(ds) not in (NOT_CORRECTED, UNKNOWN):
         raise CorrectionError(f"{step}: the data are already spectrally corrected "
                               f"({spectral_correction_status(ds)})")
-    for later in ("correct_inner_filter", "subtract_blank", "normalize_raman", "remove_scatter"):
+    for later in ("correct_inner_filter", "subtract_blank", "normalize_raman", "skip_raman",
+                  "remove_scatter"):
         require_not_after(ds, step, later)
 
     sources = {}

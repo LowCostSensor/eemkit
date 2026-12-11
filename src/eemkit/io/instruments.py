@@ -336,3 +336,38 @@ def read_two_column_absorbance(path: str | Path) -> xr.Dataset:
                "file_format": "two-column absorbance (text)"},
     )
     return with_history(ds, "read_two_column_absorbance")
+
+
+def read_emission_scan(path: str | Path) -> xr.Dataset:
+    """Emission scan as two columns: emission wavelength (nm) and intensity.
+
+    For the Raman area of pure water measured as a single scan at the Raman
+    excitation (pairing-table column ``raman_scan_file``). Comma, semicolon,
+    tab or space separated; the longest run of lines holding two numbers is
+    read, so titles, units and an instrument log before or after the data
+    (e.g. a Cary Eclipse scan exported as CSV) are skipped. Returns
+    ``intensity(em)``.
+    """
+    path = Path(path)
+    runs: list[list[tuple[float, float]]] = [[]]
+    for ln in _text(path):
+        toks = [t for t in re.split(r"[,;	 ]+", ln.strip()) if t]
+        if len(toks) == 2 and all(_is_number(t) for t in toks):
+            runs[-1].append((float(toks[0]), float(toks[1])))
+        elif runs[-1]:
+            runs.append([])
+    vals = max(runs, key=len)
+    if len(vals) < 3:
+        raise FileFormatError(f"{path}: fewer than three 'wavelength intensity' lines")
+    a = np.array(vals)
+    order = np.argsort(a[:, 0])
+    em, y = a[order, 0], a[order, 1]
+    if np.any(np.diff(em) <= 0):
+        raise FileFormatError(f"{path}: repeated wavelengths; is this a single scan?")
+    ds = xr.Dataset(
+        {"intensity": (("em",), y, {"units": "a.u."})},
+        coords={"em": ("em", em, {"units": "nm", "long_name": "emission wavelength"})},
+        attrs={"sample_name": path.stem, "source_file": str(path),
+               "file_format": "two-column emission scan (text)"},
+    )
+    return with_history(ds, "read_emission_scan")

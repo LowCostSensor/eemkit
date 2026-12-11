@@ -15,7 +15,8 @@ always passed explicitly.
 | 3 | `correct_inner_filter` | `F * 10**((A_ex + A_em) / 2)`, path lengths required | Kothawala et al. 2013; Lakowicz 2006 |
 | 3* | `skip_inner_filter` | no absorbance spectra: nothing computed, the reason recorded ([below](#without-absorbance-spectra)) | |
 | 4 | `subtract_blank` | `intensity - blank_intensity` | |
-| 5 | `normalize_raman` | divides by the water Raman area of the blank, or of a water EEM ([below](#samples-in-another-solvent)) | Lawaetz & Stedmon 2009 |
+| 5 | `normalize_raman` | divides by the water Raman area of the blank, or of a water EEM or scan ([below](#samples-in-another-solvent)) | Lawaetz & Stedmon 2009 |
+| 5* | `skip_raman` | no water measured, or front-face: nothing computed, the reason recorded ([below](#without-raman-units)) | |
 | 5b | `correct_dilution` | diluted samples only: `intensity * dilution_factor` | staRdom `eem_dilution` |
 | 5c | `zap` | regions listed by hand set to NaN | drEEM `zapnoise`; staRdom `eem_setNA` |
 | 6 | `remove_scatter` | Rayleigh/Raman bands, 1st and 2nd order, to NaN; optional zeros below Rayleigh | Thygesen et al. 2004 (zeros) |
@@ -68,25 +69,76 @@ are in another solvent (methanol or ethanol extracts, for example), the
 blank is that solvent: it must still be subtracted, but its Raman band is
 not water's (methanol's C-H band at about 2840 cm⁻¹ falls at 389 nm at
 excitation 350 nm, inside the 381-426 nm window, and would give a wrong
-unit without any error).
+unit).
 
 Measure pure water in the same session, with the same settings, and put it
-in the optional pairing-table column `eem_raman_file`:
+in one of two optional pairing-table columns:
 
-| sample_id | eem_file | eem_blank_file | eem_raman_file |
-|---|---|---|---|
-| E1 | `fluo/E1.csv` | `fluo/blank_MeOH.csv` | `fluo/MilliQ.csv` |
+* `eem_raman_file`: a whole water EEM, read with the EEM reader;
+* `raman_scan_file`: a single emission scan of water at the Raman
+  excitation (`raman.ex`, 350 nm by default), as two columns, wavelength
+  (nm) and intensity. Titles, units and an instrument log before or after
+  the numbers are skipped (a Cary Eclipse scan exported as CSV reads as
+  it is). The scan must cover the integration window (`raman.em_range`).
 
-The water EEM is read as `raman_intensity`, spectrally corrected with the
-sample and the blank, and used only for the Raman area; the blank is only
-subtracted. Rows with the column empty use the blank as before, so aqueous
-and solvent samples can share one table. The coordinate `raman_reference`
-(`water EEM` or `blank`) and the history (`n_from_water_eem`,
-`n_from_blank`) say which was used; `eemkit check` reports the counts.
-Tables without the column give the same results as before.
+| sample_id | eem_file | eem_blank_file | eem_raman_file | raman_scan_file |
+|---|---|---|---|---|
+| E1 | `fluo/E1.csv` | `fluo/blank_MeOH.csv` | `fluo/MilliQ.csv` | |
+| E2 | `fluo/E2.csv` | `fluo/blank_MeOH.csv` | | `scans/water_350.csv` |
 
-Set the scatter Raman shift to the solvent's (`scatter.raman_shift_cm1`):
-about 3400 cm⁻¹ for water, 2930 for ethanol and 2840 for methanol.
+The water is read as `raman_intensity` (a scan fills only the row at the
+Raman excitation), spectrally corrected with the sample and the blank, and
+used only for the Raman area; the blank is only subtracted. A row can have
+one water measurement, not both. Rows with both columns empty use the blank
+as before, so aqueous and solvent samples can share one table. The
+coordinate `raman_reference` (`water EEM`, `water scan` or `blank`) and the
+history (`n_from_water_eem`, `n_from_water_scan`, `n_from_blank`) say which
+was used; `eemkit check` reports the counts.
+
+**A blank that is not water is reported.** Where the area comes from the
+blank, eemkit finds the peak of the blank in the integration window and
+converts it to a Raman shift. If it is more than 250 cm⁻¹ away from water's
+3400 cm⁻¹ (methanol and ethanol are 470-560 cm⁻¹ away), a warning names the
+samples and they are listed in the history (`blank_peak_not_water`), so a
+solvent blank cannot give wrong Raman units unnoticed. Blanks without a
+clear peak in the window are not judged.
+
+**Scatter.** Set the Raman shift of the solvent
+(`scatter.raman_shift_cm1`): about 3400 cm⁻¹ for water, 2930 for ethanol
+and 2840 for methanol. Solvents with more than one Raman band (ethanol also
+has its O-H band near 3300 cm⁻¹) and water-solvent mixtures can list
+further shifts, whose first- and second-order bands are removed with the
+same widths:
+
+```toml
+[scatter]
+raman_shift_cm1 = 2930
+extra_raman_shifts_cm1 = [3300]
+```
+
+The solvent also shifts fluorescence spectra, so indices such as FI, HIX
+and BIX, defined for natural waters, should be compared with values from
+water samples with care.
+
+## Without Raman units
+
+Without any water measurement (samples in another solvent and no water in
+the session) or for front-face measurements, the EEMs cannot be put in
+Raman units. As for the inner filter, the step is not left out silently:
+`skip_raman(ds, reason=...)` takes its place, changes nothing, sets
+`raman_normalized` to False and records the reason in the history, the
+processing record and the report. In a project file:
+
+```toml
+[raman]
+apply = false
+skip_reason = "front-face measurement of solid samples"
+```
+
+In the application, untick `Normalise to Raman units` and say why. The
+intensities stay in the instrument's units: comparable between samples
+measured with the same instrument and settings, not with other studies.
+PARAFAC works the same (with the default scaling of each sample).
 
 ## Spectral correction
 

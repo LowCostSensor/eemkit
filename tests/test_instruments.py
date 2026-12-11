@@ -163,6 +163,19 @@ def test_aqualog_declared_steps_are_recorded_not_repeated(aqualog_project):
     assert cdom.loc["B", "a254"] > cdom.loc["A", "a254"] > 0
 
 
+def test_read_emission_scan_skips_titles_and_log(tmp_path):
+    path = tmp_path / "water.csv"
+    path.write_text("water,\nWavelength (nm),Intensity (a.u.),\n"
+                    "382.0,1.5,\n380.0,1.0,\n381.0,2.0,\n\nMethod Log\n"
+                    "Ex. Wavelength (nm),350.00\n1,2\n")
+    scan = I.read_emission_scan(path)
+    np.testing.assert_allclose(scan["em"], [380, 381, 382])
+    np.testing.assert_allclose(scan["intensity"], [1.0, 2.0, 1.5])
+    (tmp_path / "short.txt").write_text("400 1\n")
+    with pytest.raises(FileFormatError, match="fewer than three"):
+        I.read_emission_scan(tmp_path / "short.txt")
+
+
 def test_declared_blank_allows_raman_units_from_water_eems(aqualog_project):
     """The instrument subtracted the blank, but every sample has a water EEM for Raman units."""
     s, data, tmp = aqualog_project

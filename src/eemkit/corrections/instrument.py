@@ -52,12 +52,13 @@ def processing_text(ds: xr.Dataset) -> str:
                                     if t))
 
 
-def check_declared(ds: xr.Dataset, declared: list[str]) -> None:
+def check_declared(ds: xr.Dataset, declared: list[str], raman_skipped: bool = False) -> None:
     """Raise :class:`~eemkit.errors.SettingsError` unless files and settings agree.
 
     Every step a file states must be declared; a declared ``blank`` cannot
     have blank files paired; Raman units cannot be computed from a blank that
-    the instrument already subtracted.
+    the instrument already subtracted (unless every sample has its own water
+    EEM or scan, or ``raman_skipped``: the EEMs are not normalised).
     """
     unknown = sorted(set(declared) - set(STEPS))
     if unknown:
@@ -76,11 +77,13 @@ def check_declared(ds: xr.Dataset, declared: list[str]) -> None:
         raise SettingsError("project.already_done says the instrument subtracted the blank, "
                             "but blank files are paired in the pairing table; remove them or "
                             "remove 'blank' from already_done")
-    if "blank" in declared and "raman" not in declared and not _all_have_water(ds):
+    if "blank" in declared and "raman" not in declared and not raman_skipped \
+            and not _all_have_water(ds):
         raise SettingsError("Raman units are computed from the water blank, which the "
                             "instrument already subtracted: if the instrument also normalised "
                             "to Raman units, add 'raman' to project.already_done; otherwise pair "
-                            "a pure-water EEM with every sample (column eem_raman_file)")
+                            "a pure-water EEM or scan with every sample (eem_raman_file, "
+                            "raman_scan_file), or set raman.apply = false with the reason")
 
 
 def _all_have_water(ds: xr.Dataset) -> bool:

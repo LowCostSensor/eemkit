@@ -266,6 +266,98 @@ def test_raman_units_from_a_water_eem(data_root, tmp_path):
         pipeline.load(s)
 
 
+def _scan_text(name: str, shift: float = 3400.0, scale: float = 1.0) -> str:
+    """A water emission scan at ex 350 as a Cary Eclipse CSV: title, header, data, log."""
+    em = np.arange(360.0, 451.0, 1.0)
+    y = scale * 2.0 * _gauss(em, 1e7 / (1e7 / 350 - shift), 6.0) + 0.01
+    rows = "".join(f"{w:.1f},{v:.6f},\r\n" for w, v in zip(em, y, strict=True))
+    return (f"{name},\r\nWavelength (nm),Intensity (a.u.),\r\n{rows}\r\n"
+            "Method Log\r\nEx. Wavelength (nm),350.00\r\nEm. Slit (nm),5\r\n")
+
+
+def test_raman_units_from_a_water_scan(data_root, tmp_path):
+    s = _settings(data_root, tmp_path)
+    _write(data_root / "solvent" / "blank_MeOH.csv",
+           eclipse_text("blank_MeOH", EX, EM, _solvent_blank()))
+    _write(data_root / "scans" / "water_350.csv", _scan_text("water_350", scale=1.5))
+    table = pd.read_csv(tmp_path / "pairing.csv", dtype=str, keep_default_na=False)
+    assert "raman_scan_file" in table  # in the draft, empty
+    table["eem_blank_file"] = "solvent/blank_MeOH.csv"
+    table["raman_scan_file"] = ["scans/water_350.csv"] * 7 + [""]
+    table.to_csv(tmp_path / "pairing.csv", index=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        raw = pipeline.load(s)
+        after = pipeline.correct_until_raman(raw, s)
+    params = {e["step"]: e["params"] for e in get_history(raw)}["load_dataset"]
+    assert params["n_with_raman_water_scan"] == 7 and params["raman_scan_ex"] == 350.0
+    assert list(raw["raman_kind"].values) == ["scan"] * 7 + [""]
+    assert int(raw["raman_intensity"].isel(sample=0).notnull().any("em").sum()) == 1  # one row
+    em = np.arange(360.0, 451.0, 1.0)
+    y = 1.5 * 2.0 * _gauss(em, 1e7 / (1e7 / 350 - 3400), 6.0) + 0.01
+    inside = (em >= 381) & (em <= 426)
+    np.testing.assert_allclose(after["raman_area"][:7], np.trapezoid(y[inside], em[inside]),
+                               rtol=0.02)
+    assert list(after["raman_reference"].values) == ["water scan"] * 7 + ["blank"]
+    # the last sample takes its area from the methanol blank: eemkit says so
+    texts = [str(w.message) for w in caught]
+    assert any("not at water's 3400" in t for t in texts)
+    hist = {e["step"]: e["params"] for e in get_history(after)}["normalize_raman"]
+    assert hist["blank_peak_not_water"] == [str(raw["sample"].values[-1])]
+
+    table["eem_raman_file"] = ["fluo/MilliQ.csv"] + [""] * 7
+    table.to_csv(tmp_path / "pairing.csv", index=False)
+    with pytest.raises(PairingError, match="keep one water measurement"):
+        pipeline.load(s)
+
+
+def test_raman_units_can_be_left_out_with_a_reason(data_root, tmp_path):
+    s = _settings(data_root, tmp_path)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        raw = pipeline.load(s)
+        s["raman"]["apply"] = False
+        with pytest.raises(SettingsError, match="raman.skip_reason"):
+            pipeline.correct_until_raman(raw, s)
+        s["raman"]["skip_reason"] = "front-face measurement"
+        s["project"]["already_done"] = ["raman"]
+        with pytest.raises(SettingsError, match="keep only one"):
+            pipeline.correct_until_raman(raw, s)
+        s["project"]["already_done"] = []
+        after = pipeline.correct_until_raman(raw, s)
+        cor = pipeline.finish_corrections(after, s)
+        idx = pipeline.compute_indices(after, s)
+    names = [h["step"] for h in get_history(after)]
+    assert "skip_raman" in names and "normalize_raman" not in names
+    assert "raman_area" not in after.coords and not after["raman_normalized"].any()
+    expected = raw["intensity"] * after["ife_factor"] - raw["blank_intensity"]
+    np.testing.assert_allclose(after["intensity"], expected)
+    assert set(idx.columns) >= {"FI", "HIX", "BIX"}
+    out = Path(s["project"]["output_dir"])
+    pipeline.export_results(out, s, corrected=cor, indices=idx, figures=False)
+    assert "front-face measurement" in \
+        (out / "processing_record.json").read_text(encoding="utf-8")
+    back = pipeline.load_settings(out / "settings.toml")
+    assert back["raman"]["apply"] is False
+
+
+def test_extra_raman_shifts_from_settings(data_root, tmp_path):
+    s = _settings(data_root, tmp_path)
+    s["scatter"]["extra_raman_shifts_cm1"] = [2930]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        after = pipeline.correct_until_raman(pipeline.load(s), s)
+        cor = pipeline.finish_corrections(after, s)
+    hist = {e["step"]: e["params"] for e in get_history(cor)}["remove_scatter"]
+    assert hist["extra_raman_shifts_cm1"] == [2930.0]
+    s["scatter"]["extra_raman_shifts_cm1"] = ["x"]
+    with pytest.raises(SettingsError, match="extra_raman_shifts_cm1"):
+        pipeline.finish_corrections(after, s)
+    s["scatter"]["extra_raman_shifts_cm1"] = [50]
+    with pytest.raises(SettingsError, match="500-4500"):
+        pipeline.finish_corrections(after, s)
+
+
 def test_spectral_correction_from_settings(data_root, tmp_path):
     s = _settings(data_root, tmp_path)
     _write(tmp_path / "factors" / "ex.csv", "nm,factor\r\n200,2\r\n500,2\r\n")

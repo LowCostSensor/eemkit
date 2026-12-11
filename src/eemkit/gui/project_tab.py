@@ -44,7 +44,8 @@ from eemkit.io.discover import scan_folder, suggest_pairing
 from eemkit.io.pairing import read_pairing
 
 FILE_KINDS = {"eem_file": "eem", "eem_blank_file": "eem", "abs_file": "absorbance",
-              "abs_blank_file": "absorbance", "eem_raman_file": "eem"}
+              "abs_blank_file": "absorbance", "eem_raman_file": "eem",
+              "raman_scan_file": "scan"}
 
 #: fluorometer formats shown in the Instrument box (setting value, label)
 INSTRUMENTS = (("cary_eclipse", "Agilent Cary Eclipse (CSV with log)"),
@@ -335,6 +336,8 @@ class ProjectTab(QWidget):
         inv = self.project.inventory
         if inv is None:
             return []
+        if kind == "scan":  # a water emission scan: any scanned file that is not an EEM
+            return list(inv.loc[inv["kind"] != "eem", "file"])
         return list(inv.loc[inv["kind"] == kind, "file"])
 
     def _pairing_edited(self) -> None:
@@ -446,7 +449,7 @@ class ProjectTab(QWidget):
                 if "absorbance" in ds else 0
             nw = int(ds["raman_intensity"].notnull().any(("ex", "em")).sum()) \
                 if "raman_intensity" in ds else 0
-            water = f", {nw} with a water EEM for Raman units" if nw else ""
+            water = f", {nw} with water (EEM or scan) for Raman units" if nw else ""
             self.say(f"Loaded {n} samples (ex {ds.ex.min().item():g}-{ds.ex.max().item():g} nm, "
                      f"em {ds.em.min().item():g}-{ds.em.max().item():g} nm); {nb} with a blank "
                      f"EEM{water}, {na} with absorbance.")

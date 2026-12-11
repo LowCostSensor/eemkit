@@ -72,6 +72,21 @@ def test_check_reports_water_eems_for_raman_units(project, capsys):
         capsys.readouterr().out
 
 
+def test_check_reports_solvent_settings(project, capsys):
+    s = pipeline.load_settings(project)
+    s["raman"]["apply"] = False
+    pipeline.save_settings(s, project)
+    assert main(["check", str(project)]) == 1
+    assert "raman.skip_reason" in capsys.readouterr().out
+    s["raman"]["skip_reason"] = "front-face measurement"
+    s["scatter"]["extra_raman_shifts_cm1"] = [3300]
+    pipeline.save_settings(s, project)
+    assert main(["check", str(project)]) == 0
+    out = capsys.readouterr().out
+    assert "Raman units: not computed (front-face measurement)" in out
+    assert "Raman bands also removed at [3300.0] cm-1" in out
+
+
 def test_run_writes_the_results_next_to_the_project(project, capsys):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

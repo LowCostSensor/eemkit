@@ -121,7 +121,7 @@ Changing the instrument drops the data read so far: scan and load again.
 ### Reading and editing the table
 
 * Row colours: yellow = drafted automatically and not yet checked; grey = excluded (will not be read); white = included.
-* **Double-click** a cell to edit it. In the file columns (`eem_file`, `eem_blank_file`, `abs_file`, `abs_blank_file`, `eem_raman_file`) a list opens with the files of the right kind found by the scan.
+* **Double-click** a cell to edit it. In the file columns (`eem_file`, `eem_blank_file`, `abs_file`, `abs_blank_file`, `eem_raman_file`, `raman_scan_file`) a list opens with the files of the right kind found by the scan.
 * The `Filter rows…` box filters on every column (for example `Merse_2024-07`). Clicking a column header sorts by that column.
 * Extra columns (river, campaign, site, replicate, notes…) become sample metadata: you find them again in the indices and in the groupings.
 * Diluted samples: add the columns `dilution_factor` (EEM) and `abs_dilution_factor` (absorbance), final volume / sample volume, empty = undiluted. The corrections then report the undiluted sample; see [Diluted samples](corrections.md#diluted-samples).
@@ -141,8 +141,8 @@ Parameters on the left, preview on the right. The order of the steps is fixed: i
 | --- | --- | --- |
 | `Instrument spectral correction` | Excitation and emission correction factor files of the instrument (optional, see [below](#instrument-spectral-correction)). Empty = not applied. | not applied |
 | `Inner filter` | Path length of the two cuvettes in cm. **Required**, with no default: while they are empty (red) the corrections do not run. Kothawala et al. 2013. Without absorbance spectra, untick `Correct with the absorbance spectra` and say why in `Why not corrected`: the reason is written in the processing record (see [Corrections](corrections.md#without-absorbance-spectra)). | 1 and 1 |
-| `Raman units` | Excitation and emission range of the water Raman area; optional baseline subtraction. Lawaetz & Stedmon 2009. The area is taken from the blank, or, when the blank is another solvent (methanol, ethanol), from a water EEM in the pairing column `eem_raman_file` ([Corrections](corrections.md#samples-in-another-solvent)). | Ex 350, Em 381–426, no |
-| `Scatter removal` | Raman shift of the solvent (water 3400, ethanol about 2930, methanol about 2840 cm⁻¹) and width (below/above, in nm) of the four bands: first- and second-order Rayleigh and Raman. `Zeros below Rayleigh` sets to zero the region where emission is below excitation minus the offset (Thygesen et al. 2004). `Interpolate removed bands`: `no` keeps the bands as missing data, as PARAFAC needs; `em`, `ex` or `both` interpolate them. | 3400 cm⁻¹; 10/10, 8/8, 12/12, 10/10; zeros at 10 nm; no |
+| `Raman units` | Excitation and emission range of the water Raman area; optional baseline subtraction. Lawaetz & Stedmon 2009. The area is taken from the blank, or, when the blank is another solvent (methanol, ethanol), from water measured in the same session, in the pairing column `eem_raman_file` (an EEM) or `raman_scan_file` (one emission scan) ([Corrections](corrections.md#samples-in-another-solvent)). Without any water measurement, or for front-face data, untick `Normalise to Raman units` and say why ([Without Raman units](corrections.md#without-raman-units)). | Ex 350, Em 381–426, no |
+| `Scatter removal` | Raman shift of the solvent (water 3400, ethanol about 2930, methanol about 2840 cm⁻¹); `Other Raman shifts`, further bands to remove (e.g. 3300 for ethanol's O-H band); width (below/above, in nm) of the four bands: first- and second-order Rayleigh and Raman. `Zeros below Rayleigh` sets to zero the region where emission is below excitation minus the offset (Thygesen et al. 2004). `Interpolate removed bands`: `no` keeps the bands as missing data, as PARAFAC needs; `em`, `ex` or `both` interpolate them. | 3400 cm⁻¹; 10/10, 8/8, 12/12, 10/10; zeros at 10 nm; no |
 | `Crop` | Excitation and emission limits to keep. Empty = no limit. | Ex ≥ 240 |
 | `Samples without blank or absorbance` | `error` stops and lists them; `drop` removes them; `keep` leaves them *uncorrected* (not recommended: corrected and uncorrected samples would be mixed). | error |
 
@@ -166,9 +166,9 @@ Lamp, monochromators and detector do not respond equally at all wavelengths. Whe
 ### Applying and checking
 
 * `Apply corrections` stores the parameters in the project and runs the chain. On the Ombrone data it takes about a second.
-* `Sample` picks the sample, `Step` the step: `Raw sample`, `Raw blank`, `Raw water EEM for Raman units` (only with `eem_raman_file`), `After inner filter, blank, Raman units`, `Corrected (scatter removed, cropped)`, `Spectral correction factors`.
+* `Sample` picks the sample, `Step` the step: `Raw sample`, `Raw blank`, `Raw water for Raman units (EEM or scan)` (only with `eem_raman_file` or `raman_scan_file`), `After inner filter, blank, Raman units`, `Corrected (scatter removed, cropped)`, `Spectral correction factors`.
 * In the steps before scatter removal, the colour scale is capped at the fluorescence maximum; the title says so.
-* Under the plot, a summary: spectral correction status, inner-filter factor over all cells (median and maximum), Raman area of the blanks (or of the water EEMs, with how many samples use each) with its CV, final grid and percentage of missing cells. On the Ombrone data: maximum factor 1.39, Raman area CV 3.1 %, 13.6 % missing cells.
+* Under the plot, a summary: spectral correction status, inner-filter factor over all cells (median and maximum), Raman area of the blanks (or of the water EEMs or scans, with how many samples use each) with its CV, or that the EEMs are not normalised, final grid and percentage of missing cells. On the Ombrone data: maximum factor 1.39, Raman area CV 3.1 %, 13.6 % missing cells.
 * The matplotlib toolbar above the plot zooms and pans; the disk icon saves the image.
 
 ## 3 · Indices and CDOM

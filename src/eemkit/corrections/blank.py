@@ -32,6 +32,7 @@ def subtract_blank(ds: xr.Dataset, missing: str = "error") -> xr.Dataset:
     require_vars(ds, "intensity", "blank_intensity", step=step)
     require_not_done(ds, step)
     require_not_after(ds, step, "normalize_raman")
+    require_not_after(ds, step, "skip_raman")
     require_not_after(ds, step, "remove_scatter")
     ds, ok = resolve_missing(ds, has_data(ds["blank_intensity"]), missing, step, "blank EEM")
 
