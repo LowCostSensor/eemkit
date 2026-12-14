@@ -3,7 +3,7 @@
 All notable changes are listed here. Versions follow
 [semantic versioning](https://semver.org/).
 
-## Unreleased
+## 0.6.3 (2026-12-14)
 
 Files that the application could not use without changing settings by hand.
 Projects that already ran give the same results.
