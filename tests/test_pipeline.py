@@ -12,7 +12,7 @@ from conftest import cary60_text, eclipse_text
 
 from eemkit import corrections as C
 from eemkit import get_history, load_dataset, pipeline, read_pairing
-from eemkit.errors import Cancelled, PairingError, SettingsError
+from eemkit.errors import Cancelled, EEMKitWarning, PairingError, SettingsError
 from eemkit.io.discover import classify, scan_folder, suggest_pairing
 
 EX = np.arange(240.0, 451.0, 10.0)
@@ -108,6 +108,25 @@ def test_draft_leaves_ambiguous_choices_empty(data_root):
     row = draft.set_index("sample_id").loc["S1"]
     assert row["eem_blank_file"] == ""
     assert "2 candidates" in row["pairing_notes"]
+
+
+def test_draft_pairs_blanks_of_one_series_by_name(tmp_path):
+    data = tmp_path / "data"
+    for name in ("10ppm", "10ppm_u2", "blank", "blank_u2"):
+        blank = name.startswith("blank")
+        _write(data / "Eclipse" / f"{name}.csv",
+               eclipse_text(name, EX, EM, _blank() if blank else _eem([50, 0]) + _blank()))
+        _write(data / "Cary 60" / f"{name}.csv",
+               cary60_text(labels=[name], params={"Cycle Mode": "Off", "Cycle Count": "1"}))
+    inv = scan_folder(data)
+    assert (inv["kind"] != "unknown").all()
+    assert inv.set_index("file").loc["Cary 60/10ppm_u2.csv", "sample_name"] == "10ppm_u2"
+    draft = suggest_pairing(inv).set_index("sample_id")
+    assert draft.loc["10ppm", "eem_blank_file"] == "Eclipse/blank.csv"
+    assert draft.loc["10ppm_u2", "eem_blank_file"] == "Eclipse/blank_u2.csv"
+    assert draft.loc["10ppm", "abs_file"] == "Cary 60/10ppm.csv"
+    assert draft.loc["10ppm_u2", "abs_blank_file"] == "Cary 60/blank_u2.csv"
+    assert "chosen by name (ending '_u2')" in draft.loc["10ppm_u2", "pairing_notes"]
 
 
 def test_unchecked_draft_cannot_be_loaded(data_root, tmp_path):
@@ -395,3 +414,30 @@ def test_unknown_excluded_sample_is_an_error(data_root, tmp_path):
         cor = pipeline.finish_corrections(pipeline.correct_until_raman(pipeline.load(s), s), s)
     with pytest.raises(SettingsError, match="nope"):
         pipeline.parafac_input(cor, s)
+
+
+def test_raman_window_moves_when_ex_350_is_not_measured():
+    s = pipeline.default_settings()
+    with pytest.warns(EEMKitWarning, match="ex 350 nm is not measured"):
+        ex, em = pipeline.raman_window(s, np.arange(250, 341, 10.0))
+    assert ex == 340 and em == pytest.approx((369.2, 411.3))
+    assert pipeline.raman_window(s, np.arange(250, 451, 10.0)) == (350.0, (381.0, 426.0))
+
+
+def test_raman_window_set_by_hand_is_kept():
+    s = pipeline.default_settings()
+    s["raman"]["em_range"] = [380.0, 420.0]
+    assert pipeline.raman_window(s, np.arange(250, 341, 10.0)) == (350.0, (380.0, 420.0))
+    s = pipeline.default_settings()
+    assert pipeline.raman_window(s, np.arange(250, 321, 10.0))[0] == 350.0  # 320 is too far
+
+
+def test_cdom_metrics_without_the_default_baseline(data_root, tmp_path):
+    s = _settings(data_root, tmp_path)
+    ds = C.subtract_absorbance_blank(pipeline.load(s).sel(wavelength=slice(None, 600)))
+    with pytest.warns(EEMKitWarning, match="without baseline correction"):
+        table = pipeline.compute_absorbance(ds, s)
+    assert table["a254"].notna().all()
+    s["absorbance"]["baseline"] = [680.0, 700.0001]  # set by hand: still an error
+    with pytest.raises(Exception, match="outside the measured"):
+        pipeline.compute_absorbance(ds, s)

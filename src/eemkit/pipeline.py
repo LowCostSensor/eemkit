@@ -289,6 +289,39 @@ def extra_raman_shifts(settings: dict) -> list[float]:
     return shifts
 
 
+#: farthest measured excitation (nm) used in place of the default ex 350
+RAMAN_EX_REACH_NM = 20.0
+
+
+def raman_window(settings: dict, ex_measured) -> tuple[float, tuple[float, float]]:
+    """Excitation and emission window for the Raman area.
+
+    ``raman.ex`` and ``raman.em_range`` as set. When they are the defaults
+    (Lawaetz & Stedmon 2009: ex 350, em 381-426 nm) and ex 350 was not
+    measured, the measured excitation closest to it (within
+    :data:`RAMAN_EX_REACH_NM`) is used, with the window moved so that it covers
+    the same Raman shifts (wavenumbers), and a warning says so; e.g. ex 340 gives
+    em 369.2-411.3 nm. Values set by you are never changed.
+    """
+    r = settings["raman"]
+    ex = float(r["ex"])
+    em_range = (float(r["em_range"][0]), float(r["em_range"][1]))
+    d = DEFAULTS["raman"]
+    exs = np.asarray(ex_measured, dtype=float)
+    if (exs.size == 0 or np.any(np.isclose(exs, ex))
+            or (ex, em_range) != (float(d["ex"]), tuple(float(v) for v in d["em_range"]))):
+        return ex, em_range
+    near = float(exs[np.argmin(np.abs(exs - ex))])
+    if abs(near - ex) > RAMAN_EX_REACH_NM:
+        return ex, em_range
+    moved = tuple(round(1e7 / (1e7 / near - (1e7 / ex - 1e7 / em)), 1) for em in em_range)
+    warnings.warn(f"Raman area at ex {near:g} nm, em {moved[0]:g}-{moved[1]:g} nm: "
+                  f"ex {ex:g} nm is not measured, so the {em_range[0]:g}-{em_range[1]:g} nm "
+                  f"window was moved to cover the same Raman shifts. Set raman.ex and "
+                  f"raman.em_range to choose another window", EEMKitWarning, stacklevel=2)
+    return near, moved
+
+
 def correct_until_raman(ds: xr.Dataset, settings: dict,
                         base: str | Path | None = None) -> xr.Dataset:
     """Spectral correction (if factor files are set), absorbance blank, inner
@@ -354,7 +387,8 @@ def correct_until_raman(ds: xr.Dataset, settings: dict,
         ds = C.skip_raman(ds, reason=raman_skip)
     else:
         r = settings["raman"]
-        ds = C.normalize_raman(ds, ex=float(r["ex"]), em_range=tuple(r["em_range"]),
+        ex, em_range = raman_window(settings, ds["ex"].values)
+        ds = C.normalize_raman(ds, ex=ex, em_range=em_range,
                                baseline=bool(r["baseline"]), missing=missing)
     if diluted:
         ds = C.correct_dilution(ds)
@@ -409,7 +443,18 @@ def compute_indices(after_raman: xr.Dataset, settings: dict) -> pd.DataFrame:
 def compute_absorbance(after_raman: xr.Dataset, settings: dict) -> pd.DataFrame:
     """CDOM metrics (a254, a350, spectral slopes, SR, E2:E3, SUVA254 with DOC)."""
     s = settings["absorbance"]
-    baseline = tuple(s["baseline"]) if s.get("baseline") else None
+    baseline = tuple(float(v) for v in s["baseline"]) if s.get("baseline") else None
+    default = tuple(float(v) for v in DEFAULTS["absorbance"]["baseline"])
+    if baseline == default and "absorbance" in after_raman:
+        wl = after_raman["absorbance"]["wavelength"].values
+        if not ((wl >= baseline[0]) & (wl <= baseline[1])).any():
+            # spectra that stop before 680 nm: subtracting the mean over a range where the
+            # sample still absorbs would bias every metric, so none is subtracted
+            warnings.warn(f"CDOM metrics without baseline correction: the spectra end at "
+                          f"{wl.max():.0f} nm, before the {baseline[0]:g}-{baseline[1]:g} nm "
+                          f"baseline; set absorbance.baseline to use another range",
+                          EEMKitWarning, stacklevel=2)
+            baseline = None
     return A.compute_absorbance_metrics(
         after_raman,
         absorbance_path_length_cm=_required(settings, "inner_filter",

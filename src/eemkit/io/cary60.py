@@ -30,8 +30,37 @@ LOG_PARAMS = {
 }
 
 
+def split_labels(labels: list[str], *, cycle_mode_off: bool = False,
+                 path: str | Path = "") -> tuple[list[str], list[int]]:
+    """Sample name and cycle number of each scan label of a Cary 60 file.
+
+    With cycles the program labels the scans ``<sample>_<cycle>``. A single
+    scan measured without cycles (log ``Cycle Mode Off``, or a label that is
+    not ``<sample>_<number>``, e.g. ``10ppm`` or ``10ppm_u2``) is cycle 1 and
+    its whole label is the sample name.
+    """
+    if len(labels) == 1 and (cycle_mode_off or not LABEL_RE.match(labels[0])):
+        return [labels[0]], [1]
+    names, cycles = [], []
+    for lab in labels:
+        m = LABEL_RE.match(lab)
+        if not m:
+            raise FileFormatError(f"{path}: column label {lab!r} is not '<sample>_<cycle>'")
+        names.append(m.group("name"))
+        cycles.append(int(m.group("cycle")))
+    if len(set(names)) > 1:
+        raise FileFormatError(f"{path}: several sample names in one file: {sorted(set(names))}")
+    if len(set(cycles)) != len(cycles):
+        raise FileFormatError(f"{path}: duplicated cycle numbers")
+    return names, cycles
+
+
 def read_cary60(path: str | Path) -> xr.Dataset:
     """Read one absorbance measurement (one or more cycles) from a Cary 60 CSV.
+
+    Files measured with cycles (labels ``<sample>_<cycle>``) and single scans
+    exported without cycles (label = sample name) are both read; see
+    :func:`split_labels`.
 
     Returns
     -------
@@ -44,20 +73,12 @@ def read_cary60(path: str | Path) -> xr.Dataset:
     path = Path(path)
     raw = parse_cary_csv(path)
 
-    names, cycles = [], []
-    for lab in raw.labels:
-        m = LABEL_RE.match(lab)
-        if not m:
-            raise FileFormatError(f"{path}: column label {lab!r} is not '<sample>_<cycle>'")
-        names.append(m.group("name"))
-        cycles.append(int(m.group("cycle")))
-    if len(set(names)) > 1:
-        raise FileFormatError(f"{path}: several sample names in one file: {sorted(set(names))}")
-    if len(set(cycles)) != len(cycles):
-        raise FileFormatError(f"{path}: duplicated cycle numbers")
     if raw.titles[:2] != ["Wavelength (nm)", "Abs"]:
         raise FileFormatError(f"{path}: unexpected column titles {raw.titles[:2]} "
                               "(expected absorbance mode)")
+    cycle_mode = next((lg.params.get("Cycle Mode", "") for lg in raw.logs), "")
+    names, cycles = split_labels(raw.labels, cycle_mode_off=cycle_mode.lower() == "off",
+                                 path=path)
 
     x, y = raw.x, raw.y
     keep = ~np.all(np.isnan(x), axis=1)

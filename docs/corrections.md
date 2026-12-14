@@ -34,6 +34,16 @@ Samples lacking an input (blank, absorbance) make a correction fail unless
 `missing="keep"` (leave them uncorrected, flagged in a coordinate) or
 `missing="drop"` is passed.
 
+### Excitation 350 nm not measured
+
+When `raman.ex` and `raman.em_range` are left at their defaults (ex 350,
+em 381–426 nm) and the EEMs do not include ex 350, eemkit uses the measured
+excitation closest to it, within 20 nm, and moves the window so that it
+covers the same Raman shifts (wavenumbers): for ex 340 the window is
+369.2–411.3 nm. A warning gives the window used, and the history records it.
+Values you set yourself are never changed: if your `raman.ex` was not
+measured, the run stops with an error.
+
 ## Without absorbance spectra
 
 A fluorometer used on its own (a Cary Eclipse without a UV-Vis

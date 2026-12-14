@@ -37,6 +37,14 @@ def _head(path: Path, n: int = 2) -> list[str]:
     return []  # pragma: no cover - latin-1 decodes anything
 
 
+_CYCLE_OFF = re.compile(r"^Cycle Mode\s+Off\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _cycle_mode_off(path: Path) -> bool:
+    """True if a Cary 60 log says the scan was measured without cycles."""
+    return bool(_CYCLE_OFF.search("\n".join(_head(path, 100000))))
+
+
 def classify(path: str | Path) -> dict:
     """Kind of one CSV ('eem', 'absorbance' or 'unknown') from its header lines."""
     path = Path(path)
@@ -53,19 +61,25 @@ def classify(path: str | Path) -> dict:
     labels = [t.strip() for t in lines[0].split(",") if t.strip()]
     titles = [t.strip() for t in lines[1].split(",")][:2]
     out["n_scans"] = len(labels)
-    for kind, regex, title, xgroup in (
-        ("eem", cary_eclipse.LABEL_RE, "Intensity (a.u.)", "ex"),
-        ("absorbance", cary60.LABEL_RE, "Abs", "cycle"),
-    ):
-        matches = [regex.match(lab) for lab in labels]
-        if labels and all(matches) and titles == ["Wavelength (nm)", title]:
-            names = {m.group("name") for m in matches}
-            if len(names) > 1:
-                out["problem"] = f"several sample names: {sorted(names)}"
-                return out
-            xs = sorted(float(m.group(xgroup)) for m in matches)
-            out.update(kind=kind, sample_name=names.pop(), first_x=xs[0], last_x=xs[-1])
+    matches = [cary_eclipse.LABEL_RE.match(lab) for lab in labels]
+    if labels and all(matches) and titles == ["Wavelength (nm)", "Intensity (a.u.)"]:
+        names = {m.group("name") for m in matches}
+        if len(names) > 1:
+            out["problem"] = f"several sample names: {sorted(names)}"
             return out
+        xs = sorted(float(m.group("ex")) for m in matches)
+        out.update(kind="eem", sample_name=names.pop(), first_x=xs[0], last_x=xs[-1])
+        return out
+    if labels and titles == ["Wavelength (nm)", "Abs"]:
+        try:
+            names, cycles = cary60.split_labels(labels, cycle_mode_off=_cycle_mode_off(path),
+                                                path=path)
+        except Exception as exc:  # noqa: BLE001 - reported as the file's problem
+            out["problem"] = str(exc).removeprefix(f"{path}: ")
+            return out
+        out.update(kind="absorbance", sample_name=names[0], first_x=float(min(cycles)),
+                   last_x=float(max(cycles)))
+        return out
     out["problem"] = f"not a Cary Eclipse 3-D or Cary 60 absorbance export (titles {titles})"
     return out
 
@@ -166,17 +180,52 @@ def _folder(file: str) -> str:
     return "" if parent == "." else parent
 
 
-def _unique_in_folder(candidates: pd.DataFrame, folder: str) -> tuple[str, str]:
-    """(file, note) for the single candidate in ``folder``, else ('', reason)."""
+def _blank_parts(name: str, blank: re.Pattern) -> tuple[str, str] | None:
+    """(name up to the blank word, ending after it): 'blank_u2' -> ('blank', '_u2').
+
+    None if the name has no blank word or the ending does not start with
+    ``_``, ``-``, ``.`` or a space ('blank2' is not 'blank' + '2').
+    """
+    m = blank.search(name)
+    if not m:
+        return None
+    ending = name[m.end():]
+    if ending and ending[0] not in "_-. ":
+        return None
+    return name[:m.end()].lower(), ending
+
+
+def _unique_in_folder(candidates: pd.DataFrame, folder: str, sample: str = "",
+                      blank: re.Pattern | None = None) -> tuple[str, str]:
+    """(file, note) for the blank of ``sample`` in ``folder``, else ('', reason).
+
+    The only blank in the folder. With several, all named as one series
+    (``blank``, ``blank_u2``, ``blank_u3``: same name, different endings), the
+    one whose ending the sample's name also has (``blank_u2`` for ``10ppm_u2``,
+    ``blank`` for ``10ppm``); otherwise none.
+    """
     here = candidates[candidates["folder"] == folder]
     if len(here) == 1:
-        return here["file"].iloc[0], ""
+        return here["file"].iloc[0], "only blank in folder"
+    if len(here) > 1 and sample and blank is not None:
+        parts = [_blank_parts(c["sample_name"] or Path(c["file"]).stem, blank)
+                 for _, c in here.iterrows()]
+        if all(parts) and len({b for b, _ in parts}) == 1:
+            fits = [(len(e), f, e) for (_, e), f in zip(parts, here["file"], strict=True)
+                    if sample.lower().endswith(e.lower())]
+            best = max((n for n, _, _ in fits), default=None)
+            top = [x for x in fits if x[0] == best]
+            if len(top) == 1:
+                ending = f"ending {top[0][2]!r}" if top[0][2] else "no ending"
+                return top[0][1], (f"{len(here)} blanks in {folder or '.'}; "
+                                   f"chosen by name ({ending})")
     if len(here) > 1:
         return "", f"{len(here)} candidates in {folder or '.'}"
     return "", f"none in {folder or '.'}"
 
 
-def suggest_pairing(inventory: pd.DataFrame) -> pd.DataFrame:
+def suggest_pairing(inventory: pd.DataFrame, *,
+                    blank_pattern: str = DEFAULT_BLANK_PATTERN) -> pd.DataFrame:
     """Draft a pairing table from :func:`scan_folder` output, for a person to check.
 
     One row per non-blank EEM. Suggestions, all marked as such:
@@ -184,15 +233,20 @@ def suggest_pairing(inventory: pd.DataFrame) -> pd.DataFrame:
     * ``abs_file``: the non-blank absorbance file with the same sample name
       (ignoring case, spaces, ``_``, ``-`` and ``.``), preferring the EEM's
       folder; left empty if there is no single match;
-    * ``eem_blank_file``: the only blank EEM in the EEM's folder;
-    * ``abs_blank_file``: the only blank absorbance file in the absorbance
-      file's folder;
+    * ``eem_blank_file``: the only blank EEM in the EEM's folder or, with
+      several named as one series (``blank``, ``blank_u2``), the one whose
+      ending the sample also has (``blank_u2`` for ``10ppm_u2``, ``blank``
+      for ``10ppm``; the ending follows the word matched by
+      ``blank_pattern`` and starts with ``_``, ``-``, ``.`` or a space);
+    * ``abs_blank_file``: the same, among the blank absorbance files in the
+      absorbance file's folder;
     * ``eem_raman_file`` and ``raman_scan_file``: left empty; fill one only
       when the blank is not water (e.g. methanol or ethanol), with a pure-water
       EEM or emission scan measured in the same session for the Raman area.
 
     Every row has ``include = no``.
     """
+    blank = re.compile(blank_pattern, re.IGNORECASE)
     inv = inventory.copy()
     inv["folder"] = inv["file"].map(_folder)
     eems = inv[(inv["kind"] == "eem") & ~inv["is_blank"]]
@@ -223,12 +277,13 @@ def suggest_pairing(inventory: pd.DataFrame) -> pd.DataFrame:
             notes.append("no absorbance with this sample name" if cands.empty
                          else f"{len(cands)} absorbance files with this sample name")
 
-        eem_blank, why = _unique_in_folder(eem_blanks, e["folder"])
-        notes.append(f"EEM blank: {'only blank in folder' if eem_blank else why}")
+        name = e["sample_name"] or Path(e["file"]).stem
+        eem_blank, why = _unique_in_folder(eem_blanks, e["folder"], name, blank)
+        notes.append(f"EEM blank: {why}")
         abs_blank = ""
         if abs_file:
-            abs_blank, why = _unique_in_folder(abs_blanks, _folder(abs_file))
-            notes.append(f"absorbance blank: {'only blank in folder' if abs_blank else why}")
+            abs_blank, why = _unique_in_folder(abs_blanks, _folder(abs_file), name, blank)
+            notes.append(f"absorbance blank: {why}")
 
         rows.append({"sample_id": sid, "include": "no", "eem_file": e["file"],
                      "eem_blank_file": eem_blank, "abs_file": abs_file,

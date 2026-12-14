@@ -1,6 +1,6 @@
 """eemkit: EEM processing and PARAFAC modelling of dissolved organic matter fluorescence."""
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"
 
 import importlib
 from typing import TYPE_CHECKING

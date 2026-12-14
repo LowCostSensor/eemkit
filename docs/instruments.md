@@ -21,7 +21,7 @@ already_done = ["blank", "raman"] # steps the instrument software already did
 
 | `absorbance_format` | files |
 |---|---|
-| `cary60` (default) | Agilent Cary 60 CSV with log, one or more cycles |
+| `cary60` (default) | Agilent Cary 60 CSV with log, one or more cycles, or a single scan exported without cycles (the column label is the sample name, e.g. `10ppm_u2`); also when a spreadsheet saved the file again and padded every line with commas |
 | `two_column` | two columns, wavelength (nm) and decadic absorbance; title lines are skipped; comma, semicolon, tab or space |
 
 Values are never changed when read: no smoothing, no correction. A file that

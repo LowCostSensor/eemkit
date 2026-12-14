@@ -103,13 +103,16 @@ def cary60_text(
     log: bool = True,
     params: dict[str, str] | None = None,
     y_title: str = "Abs",
+    labels: list[str] | None = None,
 ) -> str:
+    if labels is not None:
+        n_cycles = len(labels)
     if wl is None:
         wl = np.arange(900, 199, -1) + 0.0048 * np.sin(np.arange(701))
     if absorbance is None:
         base = 0.05 + 2.0 * np.exp(-0.015 * (np.asarray(wl) - 200))
         absorbance = np.vstack([base + 0.001 * k for k in range(n_cycles)])
-    labels = [f"{name}_{k + 1}" for k in range(n_cycles)]
+    labels = labels or [f"{name}_{k + 1}" for k in range(n_cycles)]
     out = ["".join(f"{lab},," for lab in labels).removesuffix(","),
            f"Wavelength (nm),{y_title}," * n_cycles]
     for i, w in enumerate(wl):
